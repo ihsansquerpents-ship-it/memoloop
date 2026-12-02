@@ -8,11 +8,9 @@ const nextConfig: NextConfig = {
   },
   reactStrictMode: false,
   allowedDevOrigins: [
-    "http://localhost:3000",
-    "https://*.space-z.ai",
-    "http://*.space-z.ai",
-    "https://*.chat.z.ai",
-    "http://*.chat.z.ai",
+    "localhost:3000",
+    "*.space-z.ai",
+    "*.chat.z.ai",
   ],
 };
 

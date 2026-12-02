@@ -42,8 +42,37 @@ export const authOptions: NextAuthOptions = {
     }),
   ],
   callbacks: {
+    /**
+     * Callback jwt selalu memverifikasi ulang identitas ke database:
+     * - Saat login: email berasal dari kredensial (parameter `user`).
+     * - Request berikutnya: email berasal dari token lama.
+     * user.id asli dari baris tabel User diambil ulang berdasarkan email,
+     * sehingga jika akun pernah dihapus lalu didaftarkan ulang dengan email
+     * yang sama, sesi tetap menunjuk akun yang benar dan seluruh Course,
+     * Flashcard, serta ReviewLog miliknya tetap terhubung — tidak pernah
+     * membuat akun kosong baru. Bila akun sudah tidak ada (mis. dihapus
+     * permanen), id dibersihkan dari token sehingga sesi berhenti valid.
+     */
     async jwt({ token, user }) {
-      if (user?.id) token.id = user.id;
+      const email = String(user?.email ?? token.email ?? "")
+        .toLowerCase()
+        .trim();
+
+      if (email) {
+        const dbUser = await prisma.user.findUnique({
+          where: { email },
+          select: { id: true, name: true, email: true },
+        });
+        if (dbUser) {
+          token.id = dbUser.id;
+          token.name = dbUser.name;
+          token.email = dbUser.email;
+        } else {
+          delete token.id;
+        }
+      } else if (user?.id) {
+        token.id = user.id;
+      }
       return token;
     },
     async session({ session, token }) {

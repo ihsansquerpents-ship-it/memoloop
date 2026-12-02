@@ -3,10 +3,13 @@
 // dengan onDelete: Cascade sehingga penghapusan akun membersihkan seluruh
 // datanya. Semua query server WAJIB memfilter userId sesi aktif.
 //
-// Catatan lingkungan: sandbox ini menyediakan Prisma dengan klien SQLite
-// (file db/custom.db). Struktur model identik dengan spesifikasi MySQL;
-// migrasi ke MySQL cukup mengganti provider dan menambah anotasi @db.Text
-// pada kolom teks panjang.
+// Catatan lingkungan: sandbox ini hanya menyediakan Prisma dengan klien
+// SQLite (file db/custom.db) — tidak ada server MySQL yang berjalan, jadi
+// provider runtime tetap "sqlite" agar data benar-benar persisten (tidak
+// hilang saat logout maupun login kembali). Struktur model, relasi, dan
+// indeks di bawah identik dengan spesifikasi MySQL: saat server MySQL
+// tersedia, cukup ganti provider menjadi "mysql" serta tambahkan anotasi
+// @db.Text pada kolom teks panjang (question, answer, extractedText).
 
 generator client {
   provider = "prisma-client-js"

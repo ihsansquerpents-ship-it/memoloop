@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Check,
   FileText,
+  Info,
   Loader2,
   Pencil,
   RotateCcw,
@@ -16,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { type ExtractCardsResponse, splitTextWithTerms } from "@/lib/extraction";
+import { cn } from "@/lib/utils";
 
 interface ConversionResultPanelProps {
   result: ExtractCardsResponse | null;
@@ -103,12 +105,24 @@ export function ConversionResultPanel({
           {result.note && (
             <p
               role="status"
-              className="mt-3 flex items-start gap-2 rounded-lg border border-yellow-300 bg-yellow-50 px-3 py-2.5 text-xs leading-relaxed text-yellow-900"
+              className={cn(
+                "mt-3 flex items-start gap-2 rounded-lg border px-3 py-2.5 text-xs leading-relaxed",
+                result.noteKind === "info"
+                  ? "border-line bg-shell text-ink-soft"
+                  : "border-yellow-300 bg-yellow-50 text-yellow-900"
+              )}
             >
-              <AlertTriangle
-                className="mt-0.5 size-3.5 shrink-0"
-                aria-hidden="true"
-              />
+              {result.noteKind === "info" ? (
+                <Info
+                  className="mt-0.5 size-3.5 shrink-0 text-ink-soft"
+                  aria-hidden="true"
+                />
+              ) : (
+                <AlertTriangle
+                  className="mt-0.5 size-3.5 shrink-0"
+                  aria-hidden="true"
+                />
+              )}
               {result.note}
             </p>
           )}

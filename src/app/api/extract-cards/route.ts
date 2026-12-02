@@ -7,11 +7,20 @@ import type { ProposedCard } from "@/lib/extraction";
 /**
  * Fase 2 · Unggah — POST /api/extract-cards.
  * Menerima FormData: `file` (JPG/PNG/PDF), `courseName`, `topic`.
- * Bila GEMINI_API_KEY tersedia, materi dikirim ke Google Gemini
- * (gemini-2.5-flash) dengan structured JSON output. Bila kunci belum
- * dipasang atau terjadi error jaringan/kuota, endpoint tetap membalas 200
+ *
+ * Gemini API Key dibaca dengan prioritas:
+ * 1. Header `x-gemini-api-key` — key milik pengguna yang disimpan di
+ *    localStorage perangkatnya (diatur lewat menu Profil dan privasi) dan
+ *    dikirim setiap kali tombol "Konversi ke teks" ditekan.
+ * 2. `process.env.GEMINI_API_KEY` — key server sebagai cadangan.
+ *
+ * Bila key tersedia, materi dikirim ke Google Gemini (gemini-2.5-flash)
+ * dengan structured JSON output untuk mengekstrak teks asli foto/PDF dan
+ * menyusun daftar kartu tanya-jawab. Bila key belum dipasang atau
+ * panggilan gagal (key tidak valid/kuota), endpoint tetap membalas 200
  * dengan respons simulasi realistis (mode fallback) agar aplikasi tetap
- * bisa diuji sampai tuntas.
+ * bisa diuji sampai tuntas — tanpa banner peringatan "Mode simulasi
+ * aktif", melainkan info ringkas cara memasang key.
  *
  * Sejak fase multi-user: sesi pengguna aktif divalidasi lebih dulu —
  * permintaan tanpa sesi ditolak 401. Kartu terkonfirmasi lalu disimpan
@@ -205,7 +214,9 @@ export async function POST(request: NextRequest) {
   }
   const mimeType = isPdf ? "application/pdf" : file.type || "image/jpeg";
 
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey =
+    (request.headers.get("x-gemini-api-key") ?? "").trim().slice(0, 200) ||
+    process.env.GEMINI_API_KEY;
   if (apiKey) {
     try {
       const base64Data = Buffer.from(await file.arrayBuffer()).toString(
@@ -227,6 +238,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({
           mode: "gemini",
           note: null,
+          noteKind: "info",
           extractedText,
           lowConfidenceTerms: sanitizeTerms(parsed.lowConfidenceTerms),
           proposedCards,
@@ -238,7 +250,8 @@ export async function POST(request: NextRequest) {
         error instanceof Error ? error.message : "kesalahan tidak diketahui";
       return NextResponse.json({
         mode: "fallback",
-        note: `Panggilan Gemini API gagal (${message.slice(0, 160)}). Respons simulasi dipakai agar alur tetap berjalan.`,
+        noteKind: "warning",
+        note: `Panggilan Gemini API gagal (${message.slice(0, 160)}). Respons simulasi dipakai agar alur tetap berjalan. Periksa key kamu di menu Profil dan privasi.`,
         ...buildFallbackContent(courseName, topic),
       });
     }
@@ -246,7 +259,8 @@ export async function POST(request: NextRequest) {
 
   return NextResponse.json({
     mode: "fallback",
-    note: "Mode simulasi aktif — GEMINI_API_KEY belum dipasang. Hasil di bawah adalah contoh realistis untuk topik ini agar seluruh alur tetap bisa diuji.",
+    noteKind: "info",
+    note: "Gemini API Key belum dipasang — hasil di bawah adalah contoh realistis agar alur tetap bisa diuji. Pasang key lewat menu Profil dan privasi (Gemini API Key) untuk membaca materi sungguhan.",
     ...buildFallbackContent(courseName, topic),
   });
 }

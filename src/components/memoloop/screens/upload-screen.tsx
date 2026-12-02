@@ -32,6 +32,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { todayISO } from "@/lib/dates";
 import { type ExtractCardsResponse, type ProposedCardRow } from "@/lib/extraction";
+import { readGeminiKey } from "@/lib/gemini-key";
 import { useMemoLoopStore } from "@/lib/store";
 import { findBestMatch } from "@/lib/text-similarity";
 import type { TabKey } from "@/lib/types";
@@ -218,9 +219,17 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
       formData.append("courseName", courseName);
       formData.append("topic", topic.trim());
 
+      // Gemini API Key milik pengguna (dari menu Profil dan privasi)
+      // dikirim sebagai header khusus; server memakainya bila valid,
+      // dan jatuh kembali ke process.env.GEMINI_API_KEY bila kosong.
+      const headers: Record<string, string> = {};
+      const userGeminiKey = readGeminiKey();
+      if (userGeminiKey) headers["x-gemini-api-key"] = userGeminiKey;
+
       const response = await fetch("/api/extract-cards", {
         method: "POST",
         body: formData,
+        headers,
       });
       const data = (await response.json()) as ExtractCardsResponse & {
         error?: string;

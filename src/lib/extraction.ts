@@ -15,6 +15,13 @@ export interface ProposedCard {
 export interface ExtractCardsResponse {
   mode: "gemini" | "fallback";
   note: string | null;
+  /**
+   * Gaya tampilan catatan: "info" netral (fallback tanpa Gemini API Key —
+   * pengguna tinggal memasang key di menu Profil dan privasi) atau
+   * "warning" (panggilan Gemini gagal, mis. key tidak valid atau kuota
+   * habis). Tidak diisi = gaya warning demi kompatibilitas.
+   */
+  noteKind?: "info" | "warning";
   extractedText: string;
   lowConfidenceTerms: string[];
   proposedCards: ProposedCard[];
