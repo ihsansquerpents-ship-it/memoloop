@@ -34,6 +34,7 @@ import { todayISO } from "@/lib/dates";
 import { type ExtractCardsResponse, type ProposedCardRow } from "@/lib/extraction";
 import { extractCardsInBrowser, fileToBase64 } from "@/lib/gemini-browser";
 import { readGeminiKey } from "@/lib/gemini-key";
+import { type GeminiSwitchNotice } from "@/lib/gemini-extract";
 import { useMemoLoopStore } from "@/lib/store";
 import { findBestMatch } from "@/lib/text-similarity";
 import type { TabKey } from "@/lib/types";
@@ -109,10 +110,11 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
   const [converting, setConverting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /**
-   * Keterangan loading saat AI 1 beralih ke model cadangan (server padat /
-   * rate limit / model tidak tersedia) — tampil di bawah tombol konversi.
+   * Status peralihan model saat AI 1 mencoba ulang otomatis (server padat /
+   * rate limit / model tidak tersedia). `buttonLabel` tampil menggantikan
+   * teks tombol konversi; `detail` tampil di bawah tombol.
    */
-  const [switchNotice, setSwitchNotice] = useState<string | null>(null);
+  const [switchNotice, setSwitchNotice] = useState<GeminiSwitchNotice | null>(null);
 
   const [result, setResult] = useState<ExtractCardsResponse | null>(null);
   const [textValue, setTextValue] = useState("");
@@ -758,7 +760,11 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
             ) : (
               <ScanText className="size-4" aria-hidden="true" />
             )}
-            {converting ? "Mengonversi…" : "Konversi ke teks"}
+            {/* Saat server padat / rate limit / model 404, tombol berubah
+                menjadi status peralihan model — bukan error merah. */}
+            {converting
+              ? (switchNotice?.buttonLabel ?? "Mengonversi…")
+              : "Konversi ke teks"}
           </Button>
 
           {switchNotice && (
@@ -771,7 +777,7 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
                 className="mt-0.5 size-3.5 shrink-0 animate-spin text-ink-soft"
                 aria-hidden="true"
               />
-              {switchNotice}
+              {switchNotice.detail}
             </p>
           )}
 

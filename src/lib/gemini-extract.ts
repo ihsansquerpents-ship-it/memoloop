@@ -3,20 +3,30 @@
  * oleh route server (/api/extract-cards) dan panggilan langsung dari browser
  * (lib/gemini-browser.ts).
  *
- * Rantai model (fallback berurutan):
- * - `gemini-3.8-flash` sebagai model utama;
- * - bila model utama membalas 404 (model tidak tersedia), permintaan dicoba
- *   ulang otomatis ke `gemini-3.5-flash-lite`.
+ * Rantai model (fallback berurutan, dari paling akurat ke paling ringan):
+ * - `gemini-3.8-flash` — model utama;
+ * - `gemini-3.5-flash-lite` — cadangan pertama;
+ * - `gemini-4-hydrogen` — cadangan terakhir.
+ *
+ * Bila sebuah model membalas 404 (tidak tersedia), 503 (server padat /
+ * high demand), atau 429 (rate limit), permintaan otomatis dicoba ulang ke
+ * model berikutnya setelah jeda singkat — tanpa menampilkan error lebih
+ * dulu. Error hanya dilaporkan bila seluruh model gagal atau API key
+ * ditolak (400/403).
  *
  * Modul ini murni (tanpa import Node/DOM) supaya aman dipakai di kedua sisi.
  */
 
 import type { ProposedCard } from "./extraction";
 
-/** Model utama dulu, lalu cadangan bila model sebelumnya 404. */
+/**
+ * Urutan model: utama dulu, lalu cadangan bila model sebelumnya 404, 503
+ * (high demand), atau 429 (rate limit). Paling akurat -> paling ringan.
+ */
 export const GEMINI_MODELS = [
   "gemini-3.8-flash",
   "gemini-3.5-flash-lite",
+  "gemini-4-hydrogen",
 ] as const;
 
 export const GEMINI_API_BASE =
@@ -113,6 +123,10 @@ export function upstreamMessage(detail: string): string {
  * Klasifikasikan status HTTP error Gemini menjadi pesan ringkas berbahasa
  * Indonesia yang memuat penyebab aslinya (key ditolak, kuota habis, lokasi
  * tidak didukung, dsb.).
+ *
+ * Selain status HTTP, penyebab "high demand" / "overloaded" dan batas kuota
+ * juga dideteksi dari isi pesan error Google karena kadang datang dengan
+ * status 500/400 alih-alih 503/429.
  */
 export function classifyGeminiStatus(
   status: number,
@@ -129,6 +143,21 @@ export function classifyGeminiStatus(
       message: `Lokasi jaringanmu belum didukung Gemini API: ${origin} — coba gunakan koneksi internet yang berbeda.`,
     };
   }
+  // "High demand" / "overloaded" bisa datang dengan status apa pun (kadang
+  // 500) — deteksi dari pesan supaya tetap memicu beralih ke model cadangan.
+  if (/high demand|overload(ed)?|service unavailable|server (is )?(busy|unavailable)/i.test(origin)) {
+    return {
+      kind: "overloaded",
+      message: `Server Gemini sedang padat (${status}): ${origin}`,
+    };
+  }
+  // Rate limit / kuota habis ("Resource has been exhausted", dsb.).
+  if (/resource.{0,24}exhausted|rate limit|quota|too many requests/i.test(origin)) {
+    return {
+      kind: "quota",
+      message: `Batas permintaan Gemini API tercapai (${status}): ${origin}`,
+    };
+  }
   if (status === 404) {
     return {
       kind: "not_found",
@@ -138,25 +167,52 @@ export function classifyGeminiStatus(
   if (status === 429) {
     return {
       kind: "quota",
-      message: `Rate limit Gemini API tercapai (429): ${origin} — coba lagi beberapa saat atau ganti key di menu Profil dan privasi.`,
+      message: `Batas permintaan Gemini API tercapai (429): ${origin}`,
     };
   }
   if (status === 503) {
     return {
       kind: "overloaded",
-      message: `Server Gemini sedang padat (503): ${origin} — coba lagi beberapa saat lagi.`,
+      message: `Server Gemini sedang padat (503): ${origin}`,
+    };
+  }
+  // Model dengan nama tertentu yang memang tidak ada kadang dibalas 400,
+  // bukan 404 — jangan sampai dianggap key ditolak.
+  if (
+    new RegExp(`\\b${escapeRegExp(model)}\\b`, "i").test(origin) &&
+    /not found|not supported|does not exist|unsupported|tidak tersedia/i.test(origin)
+  ) {
+    return {
+      kind: "not_found",
+      message: `Model ${model} tidak tersedia (${status}): ${origin}`,
     };
   }
   if (status === 400 || status === 403) {
+    // Sesuai spesifikasi: error "API key not valid" (400/403) bersifat
+    // permanen — langsung dilaporkan tanpa mencoba model lain.
+    const keyLike =
+      /api.?key|key not valid|invalid.{0,16}key|key.{0,16}invalid|expired|permission denied/i.test(origin);
+    if (status === 403 || keyLike) {
+      return {
+        kind: "key_rejected",
+        message: `Gemini API Key ditolak (${status}): ${origin} — periksa key di menu Profil dan privasi.`,
+      };
+    }
+    // 400 non-key (mis. payload bermasalah) layak dicoba ke model cadangan.
     return {
-      kind: "key_rejected",
-      message: `Gemini API Key ditolak (${status}): ${origin} — periksa key di menu Profil dan privasi.`,
+      kind: "other",
+      message: `Permintaan ditolak Gemini (${status}): ${origin}`,
     };
   }
   return {
     kind: "other",
     message: `Gemini API gagal (${status}): ${origin}`,
   };
+}
+
+/** Loloskan karakter khusus regex sebelum menyisipkan nama model ke pola. */
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 /**
@@ -263,17 +319,87 @@ export function readGeminiCandidate(data: GeminiResponseBody): {
 
 /**
  * Apakah kegagalan model ini layak dicoba ulang ke model cadangan berikutnya?
- * Berlaku untuk 404 (model tidak tersedia), 503 (server padat / high demand),
- * dan 429 (rate limit) — lonjakan trafik biasanya spesifik per model, jadi
- * model cadangan sering kali masih sanggup melayani. Kegagalan lain (key
- * ditolak, key ditolak karena lokasi, materi diblokir) bersifat permanen dan
- * langsung dilaporkan.
+ * Sesuai prinsip retry: 404 (model tidak tersedia), 503 (server padat /
+ * high demand), dan 429 (rate limit) jelas dicoba ulang; kegagalan lain
+ * (materi diblokir, JSON tidak valid, timeout, 5xx lain) juga layak dicoba
+ * karena bisa spesifik per model. Satu-satunya kegagalan permanen adalah
+ * API key ditolak (400/403 "API key not valid") — error langsung
+ * ditampilkan tanpa mencoba model lain.
  */
 export function shouldSwitchModel(kind: GeminiFailureKind): boolean {
-  return kind === "not_found" || kind === "overloaded" || kind === "quota";
+  return kind !== "key_rejected";
 }
 
-/** Jeda sebelum mencoba model cadangan agar server yang padat sempat mereda. */
+/**
+ * Keterangan peralihan model yang dikirim ke UI tepat sebelum mencoba model
+ * cadangan — tombol konversi memakai `buttonLabel`, penjelasan lengkap
+ * ditampilkan di bawah tombol lewat `detail`.
+ */
+export interface GeminiSwitchNotice {
+  /** Label pendek untuk ditampilkan pada tombol konversi. */
+  buttonLabel: string;
+  /** Penjelasan sedikit lebih panjang di bawah tombol. */
+  detail: string;
+}
+
+/**
+ * Susun keterangan peralihan sesuai penyebab kegagalan model sebelumnya.
+ * `nextModel` adalah nama model cadangan yang akan dicoba.
+ */
+export function buildSwitchNotice(
+  previousKind: GeminiFailureKind,
+  nextModel: string
+): GeminiSwitchNotice {
+  switch (previousKind) {
+    case "not_found":
+      return {
+        buttonLabel: "Model utama tidak tersedia, mencoba model cadangan…",
+        detail: `Model sebelumnya tidak tersedia — beralih ke ${nextModel}…`,
+      };
+    case "overloaded":
+      return {
+        buttonLabel: "Server sibuk, mencoba model cadangan…",
+        detail: `Server Gemini sedang padat — beralih ke ${nextModel}…`,
+      };
+    case "quota":
+      return {
+        buttonLabel: "Server sibuk, mencoba model cadangan…",
+        detail: `Batas permintaan Gemini tercapai — beralih ke ${nextModel}…`,
+      };
+    default:
+      return {
+        buttonLabel: "Server sibuk, mencoba model cadangan…",
+        detail: `Mencoba model cadangan ${nextModel}…`,
+      };
+  }
+}
+
+/**
+ * Susun pesan error AKHIR setelah seluruh model dalam daftar dicoba dan
+ * tetap gagal. Pesan model pertama (utama) dipakai sebagai penyebab utama —
+ * bukan pesan model terakhir yang bisa jadi sekadar 404 model cadangan —
+ * lalu diberi keterangan bahwa semua model cadangan sudah dicoba.
+ */
+export function composeExhaustedMessage(
+  models: readonly string[],
+  failures: GeminiFailure[]
+): GeminiFailure {
+  const first = failures[0];
+  if (!first) {
+    return {
+      kind: "other",
+      message: "Tidak ada model Gemini yang bisa dipakai.",
+    };
+  }
+  if (failures.length <= 1 || models.length <= 1) return first;
+  const fallbackNames = models.slice(1).join(", ");
+  return {
+    kind: first.kind,
+    message: `${first.message} — model cadangan (${fallbackNames}) juga sudah dicoba tanpa hasil.`,
+  };
+}
+
+/** Jeda 1,5 detik sebelum mencoba model cadangan agar server yang padat sempat mereda. */
 export const MODEL_SWITCH_DELAY_MS = 1500;
 
 /** Jeda sederhana berbasis Promise. */

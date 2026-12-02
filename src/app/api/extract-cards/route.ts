@@ -5,6 +5,7 @@ import { getSessionUser } from "@/lib/server/session";
 import {
   buildGeminiPrompt,
   classifyGeminiStatus,
+  composeExhaustedMessage,
   GEMINI_API_BASE,
   GEMINI_MODELS,
   GEMINI_RESPONSE_SCHEMA,
@@ -33,11 +34,11 @@ import {
  *    terpasang oleh operator.
  *
  * Sesi pengguna aktif divalidasi lebih dulu — permintaan tanpa sesi ditolak
- * 401. Rantai model Gemini: `gemini-3.8-flash` utama, fallback otomatis ke
- * `gemini-3.5-flash-lite` bila 404 (model tidak tersedia), 503 (server
- * padat), atau 429 (rate limit) — dengan jeda ~1,5 detik antar percobaan.
- * Kegagalan lain (400/403 key ditolak) dilaporkan apa adanya dengan pesan
- * ringkas tanpa simulasi.
+ * 401. Rantai model Gemini: `gemini-3.8-flash` utama, lalu cadangan
+ * `gemini-3.5-flash-lite` dan `gemini-4-hydrogen` bila 404 (model tidak
+ * tersedia), 503 (server padat / high demand), atau 429 (rate limit) —
+ * dengan jeda ~1,5 detik antar percobaan. Error hanya dilaporkan bila
+ * seluruh model gagal atau API key ditolak (400/403 "API key not valid").
  */
 
 export const runtime = "nodejs";
@@ -158,9 +159,12 @@ async function callGeminiModel(
 }
 
 /**
- * Jalankan rantai model: model utama dulu; kegagalan 404, 503, atau 429
- * memicu jeda singkat lalu percobaan ke model cadangan. Kegagalan lain
- * langsung dilaporkan apa adanya.
+ * Jalankan rantai model: `gemini-3.8-flash` utama, lalu cadangan
+ * `gemini-3.5-flash-lite` dan `gemini-4-hydrogen`. Kegagalan 404, 503
+ * (high demand), atau 429 memicu jeda singkat lalu percobaan ke model
+ * berikutnya. Kegagalan permanen (API key ditolak) langsung dikembalikan.
+ * Bila seluruh model gagal, pesan akhir dirangkum dari penyebab model
+ * utama.
  */
 async function extractWithGemini(
   apiKey: string,
@@ -169,7 +173,7 @@ async function extractWithGemini(
   courseName: string,
   topic: string
 ): Promise<GeminiAttempt> {
-  let last: GeminiAttempt | null = null;
+  const failures: GeminiFailure[] = [];
   for (let index = 0; index < GEMINI_MODELS.length; index += 1) {
     const model = GEMINI_MODELS[index];
 
@@ -186,18 +190,14 @@ async function extractWithGemini(
       topic
     );
     if (attempt.ok) return attempt;
-    last = attempt;
+    failures.push(attempt.failure);
     if (!shouldSwitchModel(attempt.failure.kind)) return attempt;
   }
-  return (
-    last ?? {
-      ok: false,
-      failure: {
-        kind: "other",
-        message: "Tidak ada model Gemini yang bisa dipakai.",
-      },
-    }
-  );
+
+  // Seluruh model sudah dicoba dan tetap gagal — susun pesan akhir dari
+  // penyebab model utama plus keterangan model cadangan.
+  const exhausted = composeExhaustedMessage(GEMINI_MODELS, failures);
+  return { ok: false, failure: exhausted };
 }
 
 export async function POST(request: NextRequest) {

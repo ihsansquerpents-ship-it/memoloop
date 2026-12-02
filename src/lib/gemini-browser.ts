@@ -10,13 +10,19 @@
  * Alur:
  * 1. `fileToBase64` — baca File (JPG/PNG/PDF) memakai FileReader.
  * 2. `extractCardsInBrowser` — POST ke
- *    https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=…
- *    dengan fallback otomatis ke `gemini-3.5-flash-lite` bila model utama
- *    404 (tidak tersedia), 503 (server padat), atau 429 (rate limit) —
- *    lengkap dengan jeda ~1,5 detik dan keterangan loading pindah model.
- * 3. Payload berisi `inlineData` (mimeType + base64) plus prompt yang
- *    memaksa balasan JSON murni: extractedText, lowConfidenceTerms,
- *    proposedCards.
+ *    https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=…
+ *    menyusuri rantai model `gemini-3.8-flash` → `gemini-3.5-flash-lite` →
+ *    `gemini-4-hydrogen`. Bila sebuah model membalas 404 (tidak tersedia),
+ *    503 (server padat / high demand), atau 429 (rate limit) — juga bila
+ *    pesan error menyebut "overloaded" — tombol konversi menampilkan
+ *    keterangan "Server sibuk, mencoba model cadangan…", berjeda ~1,5
+ *    detik, lalu otomatis mencoba model berikutnya: konversi tetap selesai
+ *    dalam satu klik. Error merah hanya muncul bila seluruh model gagal
+ *    atau API key ditolak (400/403 "API key not valid").
+ * 3. Payload berisi `inlineData` (mimeType + base64) plus `generationConfig`
+ *    dengan `responseMimeType: "application/json"` yang memaksa balasan JSON
+ *    murni: extractedText, lowConfidenceTerms, proposedCards. Teks balasan
+ *    dibersihkan dari pagar markdown ```json sebelum JSON.parse.
  * 4. Hasil dikembalikan dalam bentuk ExtractCardsResponse siap pakai untuk
  *    panel "Hasil konversi" dan "Kartu yang diusulkan" tanpa melewati
  *    /api/extract-cards. Kegagalan dilempar sebagai Error dengan pesan
@@ -26,7 +32,9 @@
 import type { ExtractCardsResponse } from "./extraction";
 import {
   buildGeminiPrompt,
+  buildSwitchNotice,
   classifyGeminiStatus,
+  composeExhaustedMessage,
   GEMINI_API_BASE,
   GEMINI_MODELS,
   GEMINI_RESPONSE_SCHEMA,
@@ -38,8 +46,8 @@ import {
   shouldSwitchModel,
   sleep,
   type GeminiFailure,
-  type GeminiFailureKind,
   type GeminiParsed,
+  type GeminiSwitchNotice,
 } from "./gemini-extract";
 
 const BROWSER_TIMEOUT_MS = 45_000;
@@ -185,15 +193,16 @@ async function callGeminiModelInBrowser(
 }
 
 /**
- * Jalankan rantai model di browser: model utama dulu; kegagalan 404 (model
- * tidak tersedia), 503 (server padat), atau 429 (rate limit) memicu jeda
- * singkat lalu percobaan otomatis ke model cadangan — konversi tetap
- * selesai dalam satu klik. Kegagalan lain langsung dilaporkan apa adanya
- * dengan pesan ringkas.
+ * Jalankan rantai model di browser: `gemini-3.8-flash` utama, lalu
+ * `gemini-3.5-flash-lite` dan `gemini-4-hydrogen` sebagai cadangan.
  *
- * `onSwitching` dipanggil tepat sebelum mencoba model cadangan supaya UI
- * bisa menampilkan keterangan loading "Model utama sedang padat, beralih
- * ke model cadangan...".
+ * Kegagalan 404 (model tidak tersedia), 503 (server padat / high demand),
+ * atau 429 (rate limit) TIDAK langsung ditampilkan sebagai error — UI
+ * dikabari lewat `onSwitching` (tombol berubah jadi "Server sibuk, mencoba
+ * model cadangan…"), lalu setelah jeda ~1,5 detik model berikutnya dicoba
+ * otomatis, sehingga konversi tetap selesai dalam satu klik. Error hanya
+ * dilempar bila API key ditolak (400/403) atau seluruh model sudah dicoba
+ * dan tetap gagal — pesan akhirnya merangkum penyebab model utama.
  */
 export async function extractCardsInBrowser(
   apiKey: string,
@@ -201,21 +210,19 @@ export async function extractCardsInBrowser(
   base64Data: string,
   courseName: string,
   topic: string,
-  onSwitching?: (notice: string) => void
+  onSwitching?: (notice: GeminiSwitchNotice) => void
 ): Promise<ExtractCardsResponse> {
-  let lastFailureMessage: string | null = null;
-  let lastFailureKind: GeminiFailureKind | null = null;
+  const failures: GeminiFailure[] = [];
 
   for (let index = 0; index < GEMINI_MODELS.length; index += 1) {
     const model = GEMINI_MODELS[index];
 
     if (index > 0) {
-      // Kabari UI bahwa sedang beralih model, lalu beri jeda singkat agar
+      // Kabari UI bahwa sedang beralih model, lalu beri jeda 1,5 detik agar
       // server yang padat sempat mereda sebelum model cadangan dicoba.
+      const previous = failures[failures.length - 1];
       onSwitching?.(
-        lastFailureKind === "not_found"
-          ? "Model utama tidak tersedia, beralih ke model cadangan..."
-          : "Model utama sedang padat, beralih ke model cadangan..."
+        buildSwitchNotice(previous.kind, model)
       );
       await sleep(MODEL_SWITCH_DELAY_MS);
     }
@@ -256,14 +263,16 @@ export async function extractCardsInBrowser(
       };
     }
 
-    lastFailureMessage = outcome.failure.message;
-    lastFailureKind = outcome.failure.kind;
+    failures.push(outcome.failure);
     if (!shouldSwitchModel(outcome.failure.kind)) {
+      // API key ditolak (400/403 "API key not valid") — gagal permanen,
+      // tidak ada gunanya mencoba model lain dengan key yang sama.
       throw new Error(outcome.failure.message);
     }
   }
 
-  throw new Error(
-    lastFailureMessage ?? "Tidak ada model Gemini yang bisa dipakai."
-  );
+  // Seluruh model dalam daftar sudah dicoba dan tetap gagal — susun pesan
+  // akhir dari penyebab model utama plus keterangan model cadangan.
+  const exhausted = composeExhaustedMessage(GEMINI_MODELS, failures);
+  throw new Error(exhausted.message);
 }

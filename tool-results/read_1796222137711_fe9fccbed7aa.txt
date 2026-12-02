@@ -1,0 +1,840 @@
+     1→     1→"use client";
+     2→     2→
+     3→     3→import { useCallback, useEffect, useRef, useState } from "react";
+     4→     4→import {
+     5→     5→  AlertTriangle,
+     6→     6→  Camera,
+     7→     7→  Check,
+     8→     8→  FileText,
+     9→     9→  FileUp,
+    10→    10→  Image as ImageIcon,
+    11→    11→  ImagePlus,
+    12→    12→  Loader2,
+    13→    13→  Plus,
+    14→    14→  ScanText,
+    15→    15→  X,
+    16→    16→} from "lucide-react";
+    17→    17→
+    18→    18→import { AIBadge } from "@/components/memoloop/ai-badge";
+    19→    19→import { ConversionResultPanel } from "@/components/memoloop/upload/conversion-result-panel";
+    20→    20→import { ProposedCardsPanel } from "@/components/memoloop/upload/proposed-cards-panel";
+    21→    21→import { Button } from "@/components/ui/button";
+    22→    22→import { Card } from "@/components/ui/card";
+    23→    23→import { Input } from "@/components/ui/input";
+    24→    24→import { Label } from "@/components/ui/label";
+    25→    25→import {
+    26→    26→  Select,
+    27→    27→  SelectContent,
+    28→    28→  SelectItem,
+    29→    29→  SelectTrigger,
+    30→    30→  SelectValue,
+    31→    31→} from "@/components/ui/select";
+    32→    32→import { useToast } from "@/hooks/use-toast";
+    33→    33→import { todayISO } from "@/lib/dates";
+    34→    34→import { type ExtractCardsResponse, type ProposedCardRow } from "@/lib/extraction";
+    35→    35→import { extractCardsInBrowser, fileToBase64 } from "@/lib/gemini-browser";
+    36→    36→import { readGeminiKey } from "@/lib/gemini-key";
+    37→    37→import { useMemoLoopStore } from "@/lib/store";
+    38→    38→import { findBestMatch } from "@/lib/text-similarity";
+    39→    39→import type { TabKey } from "@/lib/types";
+    40→    40→import { cn } from "@/lib/utils";
+    41→    41→
+    42→    42→const NEW_COURSE_VALUE = "__new__";
+    43→    43→const MAX_FILE_MB = 20;
+    44→    44→const STEP_LABELS = ["1 · Unggah", "2 · Periksa teks", "3 · Buat kartu"];
+    45→    45→
+    46→    46→let rowSequence = 0;
+    47→    47→function nextRowId(): string {
+    48→    48→  rowSequence += 1;
+    49→    49→  return `row-${rowSequence}`;
+    50→    50→}
+    51→    51→
+    52→    52→function formatBytes(bytes: number): string {
+    53→    53→  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    54→    54→  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+    55→    55→}
+    56→    56→
+    57→    57→function Stepper({ step }: { step: 1 | 2 | 3 }) {
+    58→    58→  return (
+    59→    59→    <ol
+    60→    60→      aria-label="Langkah unggah materi"
+    61→    61→      className="flex flex-wrap items-center gap-2"
+    62→    62→    >
+    63→    63→      {STEP_LABELS.map((label, index) => {
+    64→    64→        const value = index + 1;
+    65→    65→        const isActive = value === step;
+    66→    66→        const isDone = value < step;
+    67→    67→        return (
+    68→    68→          <li key={label} className="flex items-center gap-2">
+    69→    69→            <span
+    70→    70→              aria-current={isActive ? "step" : undefined}
+    71→    71→              className={cn(
+    72→    72→                "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold",
+    73→    73→                isActive && "bg-ink text-white",
+    74→    74→                isDone && "border border-ink/20 bg-card text-ink",
+    75→    75→                !isActive && !isDone && "border border-line bg-card text-ink-soft"
+    76→    76→              )}
+    77→    77→            >
+    78→    78→              {isDone && <Check className="size-3.5" aria-hidden="true" />}
+    79→    79→              {label}
+    80→    80→            </span>
+    81→    81→            {index < STEP_LABELS.length - 1 && (
+    82→    82→              <span
+    83→    83→                aria-hidden="true"
+    84→    84→                className="hidden h-px w-4 bg-line sm:block"
+    85→    85→              />
+    86→    86→            )}
+    87→    87→          </li>
+    88→    88→        );
+    89→    89→      })}
+    90→    90→    </ol>
+    91→    91→  );
+    92→    92→}
+    93→    93→
+    94→    94→export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void }) {
+    95→    95→  const { toast } = useToast();
+    96→    96→  const courses = useMemoLoopStore((s) => s.courses);
+    97→    97→  const cards = useMemoLoopStore((s) => s.cards);
+    98→    98→  const addCards = useMemoLoopStore((s) => s.addCards);
+    99→    99→  const addCourse = useMemoLoopStore((s) => s.addCourse);
+   100→   100→  const updateCard = useMemoLoopStore((s) => s.updateCard);
+   101→   101→  const updateCourse = useMemoLoopStore((s) => s.updateCourse);
+   102→   102→
+   103→   103→  const [file, setFile] = useState<File | null>(null);
+   104→   104→  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+   105→   105→  const [courseValue, setCourseValue] = useState<string>("");
+   106→   106→  const [newCourseName, setNewCourseName] = useState("");
+   107→   107→  const [topic, setTopic] = useState("");
+   108→   108→  const [examDate, setExamDate] = useState("");
+   109→   109→  const [converting, setConverting] = useState(false);
+   110→   110→  const [error, setError] = useState<string | null>(null);
+   111→   111→  /**
+   112→   112→   * Keterangan loading saat AI 1 beralih ke model cadangan (server padat /
+   113→   113→   * rate limit / model tidak tersedia) — tampil di bawah tombol konversi.
+   114→   114→   */
+   115→   115→  const [switchNotice, setSwitchNotice] = useState<string | null>(null);
+   116→   116→
+   117→   117→  const [result, setResult] = useState<ExtractCardsResponse | null>(null);
+   118→   118→  const [textValue, setTextValue] = useState("");
+   119→   119→  const [textDraft, setTextDraft] = useState("");
+   120→   120→  const [editingText, setEditingText] = useState(false);
+   121→   121→  const [textAccepted, setTextAccepted] = useState(false);
+   122→   122→  const [rows, setRows] = useState<ProposedCardRow[]>([]);
+   123→   123→  const [saving, setSaving] = useState(false);
+   124→   124→
+   125→   125→  const [dragging, setDragging] = useState(false);
+   126→   126→  const pickFileRef = useRef<HTMLInputElement>(null);
+   127→   127→  const captureRef = useRef<HTMLInputElement>(null);
+   128→   128→  const resultRef = useRef<HTMLDivElement>(null);
+   129→   129→  const cardsRef = useRef<HTMLDivElement>(null);
+   130→   130→
+   131→   131→  // URL objek pratinjau otomatis dilepas saat diganti atau layar ditutup.
+   132→   132→  useEffect(() => {
+   133→   133→    return () => {
+   134→   134→      if (previewUrl) URL.revokeObjectURL(previewUrl);
+   135→   135→    };
+   136→   136→  }, [previewUrl]);
+   137→   137→
+   138→   138→  const step: 1 | 2 | 3 = !result ? 1 : !textAccepted ? 2 : 3;
+   139→   139→
+   140→   140→  const selectFile = useCallback((picked: File | null) => {
+   141→   141→    if (!picked) return;
+   142→   142→    const isPdf =
+   143→   143→      picked.type === "application/pdf" ||
+   144→   144→      picked.name.toLowerCase().endsWith(".pdf");
+   145→   145→    if (!picked.type.startsWith("image/") && !isPdf) {
+   146→   146→      setError("Format harus JPG, PNG, atau PDF.");
+   147→   147→      return;
+   148→   148→    }
+   149→   149→    if (picked.size > MAX_FILE_MB * 1024 * 1024) {
+   150→   150→      setError(`Ukuran file maksimal ${MAX_FILE_MB} MB.`);
+   151→   151→      return;
+   152→   152→    }
+   153→   153→    setError(null);
+   154→   154→    setFile(picked);
+   155→   155→    setPreviewUrl(
+   156→   156→      picked.type.startsWith("image/") ? URL.createObjectURL(picked) : null
+   157→   157→    );
+   158→   158→  }, []);
+   159→   159→
+   160→   160→  const clearFile = useCallback(() => {
+   161→   161→    setFile(null);
+   162→   162→    setPreviewUrl(null);
+   163→   163→  }, []);
+   164→   164→
+   165→   165→  const resetForm = useCallback(() => {
+   166→   166→    setFile(null);
+   167→   167→    setPreviewUrl(null);
+   168→   168→    setResult(null);
+   169→   169→    setTextValue("");
+   170→   170→    setTextDraft("");
+   171→   171→    setEditingText(false);
+   172→   172→    setTextAccepted(false);
+   173→   173→    setRows([]);
+   174→   174→    setTopic("");
+   175→   175→    setCourseValue("");
+   176→   176→    setNewCourseName("");
+   177→   177→    setExamDate("");
+   178→   178→    setError(null);
+   179→   179→    setSwitchNotice(null);
+   180→   180→  }, []);
+   181→   181→
+   182→   182→  const handleCourseChange = useCallback(
+   183→   183→    (value: string) => {
+   184→   184→      setCourseValue(value);
+   185→   185→      if (value === NEW_COURSE_VALUE) {
+   186→   186→        setExamDate("");
+   187→   187→      } else {
+   188→   188→        const course = courses.find((c) => c.id === value);
+   189→   189→        setExamDate(course?.examDate ?? "");
+   190→   190→      }
+   191→   191→    },
+   192→   192→    [courses]
+   193→   193→  );
+   194→   194→
+   195→   195→  const applyResult = useCallback(
+   196→   196→    (data: ExtractCardsResponse) => {
+   197→   197→      setResult(data);
+   198→   198→      setTextValue(data.extractedText);
+   199→   199→      setTextDraft(data.extractedText);
+   200→   200→      setEditingText(false);
+   201→   201→      setTextAccepted(false);
+   202→   202→      setRows(
+   203→   203→        data.proposedCards.map((card) => ({
+   204→   204→          localId: nextRowId(),
+   205→   205→          question: card.question,
+   206→   206→          answer: card.answer,
+   207→   207→          needsCheck: card.needsCheck,
+   208→   208→          checked: true,
+   209→   209→          editing: false,
+   210→   210→          draftQuestion: card.question,
+   211→   211→          draftAnswer: card.answer,
+   212→   212→          mergeIntoId: null,
+   213→   213→          match: findBestMatch(card.question, cards, courses),
+   214→   214→        }))
+   215→   215→      );
+   216→   216→      window.setTimeout(
+   217→   217→        () =>
+   218→   218→          resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
+   219→   219→        200
+   220→   220→      );
+   221→   221→    },
+   222→   222→    [cards, courses]
+   223→   223→  );
+   224→   224→
+   225→   225→  const handleConvert = useCallback(async () => {
+   226→   226→    if (converting) return;
+   227→   227→    if (!file) {
+   228→   228→      setError("Pilih dulu foto catatan, slide, atau PDF.");
+   229→   229→      return;
+   230→   230→    }
+   231→   231→
+   232→   232→    let courseName = "";
+   233→   233→    if (courseValue === NEW_COURSE_VALUE) {
+   234→   234→      courseName = newCourseName.trim();
+   235→   235→      if (!courseName) {
+   236→   236→        setError("Isi nama mata kuliah baru.");
+   237→   237→        return;
+   238→   238→      }
+   239→   239→    } else {
+   240→   240→      courseName = courses.find((c) => c.id === courseValue)?.name ?? "";
+   241→   241→      if (!courseValue || !courseName) {
+   242→   242→        setError("Pilih mata kuliah terlebih dahulu.");
+   243→   243→        return;
+   244→   244→      }
+   245→   245→    }
+   246→   246→    if (!topic.trim()) {
+   247→   247→      setError("Isi topik atau bab materi.");
+   248→   248→      return;
+   249→   249→    }
+   250→   250→
+   251→   251→    setError(null);
+   252→   252→    setSwitchNotice(null);
+   253→   253→    setConverting(true);
+   254→   254→    try {
+   255→   255→      const userGeminiKey = readGeminiKey();
+   256→   256→      if (userGeminiKey) {
+   257→   257→        // Jalur langsung dari browser (AI 1): file diubah base64 dengan
+   258→   258→        // FileReader lalu POST ke Google Gemini memakai IP pengguna —
+   259→   259→        // tanpa melewati /api/extract-cards. Dengan begitu error lokasi
+   260→   260→        // jaringan server ("User location is not supported") tidak pernah
+   261→   261→        // muncul dan key tidak pernah dikirim ke server MemoLoop.
+   262→   262→        // Bila model utama 503 (padat) / 429 (rate limit) / 404, konversi
+   263→   263→        // otomatis beralih ke model cadangan dalam satu klik yang sama.
+   264→   264→        const mimeType = file.type.startsWith("image/")
+   265→   265→          ? file.type || "image/jpeg"
+   266→   266→          : "application/pdf";
+   267→   267→        const { data: base64Data } = await fileToBase64(file, mimeType);
+   268→   268→        const direct = await extractCardsInBrowser(
+   269→   269→          userGeminiKey,
+   270→   270→          mimeType,
+   271→   271→          base64Data,
+   272→   272→          courseName,
+   273→   273→          topic.trim(),
+   274→   274→          (notice) => setSwitchNotice(notice)
+   275→   275→        );
+   276→   276→        applyResult(direct);
+   277→   277→        return;
+   278→   278→      }
+   279→   279→
+   280→   280→      // Tanpa key lokal: jalur server (mode simulasi bila server tidak
+   281→   281→      // memasang GEMINI_API_KEY) agar alur tetap bisa dicoba tanpa key.
+   282→   282→      const formData = new FormData();
+   283→   283→      formData.append("file", file);
+   284→   284→      formData.append("courseName", courseName);
+   285→   285→      formData.append("topic", topic.trim());
+   286→   286→
+   287→   287→      const response = await fetch("/api/extract-cards", {
+   288→   288→        method: "POST",
+   289→   289→        body: formData,
+   290→   290→      });
+   291→   291→      const data = (await response.json()) as ExtractCardsResponse & {
+   292→   292→        error?: string;
+   293→   293→      };
+   294→   294→      if (!response.ok || !data?.extractedText) {
+   295→   295→        setError(
+   296→   296→          data?.error ?? "Konversi gagal. Coba unggah ulang atau ganti file."
+   297→   297→        );
+   298→   298→        return;
+   299→   299→      }
+   300→   300→      applyResult(data);
+   301→   301→    } catch (convertError) {
+   302→   302→      setError(
+   303→   303→        convertError instanceof Error
+   304→   304→          ? convertError.message
+   305→   305→          : "Konversi gagal. Coba lagi."
+   306→   306→      );
+   307→   307→    } finally {
+   308→   308→      setConverting(false);
+   309→   309→      setSwitchNotice(null);
+   310→   310→    }
+   311→   311→  }, [applyResult, converting, courseValue, courses, file, newCourseName, topic]);
+   312→   312→
+   313→   313→  const scrollToCards = useCallback(() => {
+   314→   314→    window.setTimeout(
+   315→   315→      () => cardsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
+   316→   316→      200
+   317→   317→    );
+   318→   318→  }, []);
+   319→   319→
+   320→   320→  const handleAcceptText = useCallback(() => {
+   321→   321→    setTextAccepted(true);
+   322→   322→    setEditingText(false);
+   323→   323→    scrollToCards();
+   324→   324→  }, [scrollToCards]);
+   325→   325→
+   326→   326→  const handleStartEditText = useCallback(() => {
+   327→   327→    setTextDraft(textValue);
+   328→   328→    setEditingText(true);
+   329→   329→  }, [textValue]);
+   330→   330→
+   331→   331→  const handleFinishEditText = useCallback(() => {
+   332→   332→    setTextValue(textDraft.trim() || textValue);
+   333→   333→    setEditingText(false);
+   334→   334→    setTextAccepted(true);
+   335→   335→    scrollToCards();
+   336→   336→  }, [scrollToCards, textDraft, textValue]);
+   337→   337→
+   338→   338→  const handleCancelEditText = useCallback(() => {
+   339→   339→    setEditingText(false);
+   340→   340→  }, []);
+   341→   341→
+   342→   342→  const updateRow = useCallback(
+   343→   343→    (localId: string, patch: Partial<ProposedCardRow>) => {
+   344→   344→      setRows((current) =>
+   345→   345→        current.map((row) => (row.localId === localId ? { ...row, ...patch } : row))
+   346→   346→      );
+   347→   347→    },
+   348→   348→    []
+   349→   349→  );
+   350→   350→
+   351→   351→  const handleToggleChecked = useCallback(
+   352→   352→    (localId: string) => {
+   353→   353→      setRows((current) =>
+   354→   354→        current.map((row) =>
+   355→   355→          row.localId === localId ? { ...row, checked: !row.checked } : row
+   356→   356→        )
+   357→   357→      );
+   358→   358→    },
+   359→   359→    []
+   360→   360→  );
+   361→   361→
+   362→   362→  const handleStartEdit = useCallback((localId: string) => {
+   363→   363→    setRows((current) =>
+   364→   364→      current.map((row) =>
+   365→   365→        row.localId === localId
+   366→   366→          ? {
+   367→   367→              ...row,
+   368→   368→              editing: true,
+   369→   369→              draftQuestion: row.question,
+   370→   370→              draftAnswer: row.answer,
+   371→   371→            }
+   372→   372→          : row
+   373→   373→      )
+   374→   374→    );
+   375→   375→  }, []);
+   376→   376→
+   377→   377→  const handleFinishEdit = useCallback(
+   378→   378→    (localId: string) => {
+   379→   379→      setRows((current) =>
+   380→   380→        current.map((row) => {
+   381→   381→          if (row.localId !== localId) return row;
+   382→   382→          const question = row.draftQuestion.trim() || row.question;
+   383→   383→          const answer = row.draftAnswer.trim() || row.answer;
+   384→   384→          return {
+   385→   385→            ...row,
+   386→   386→            question,
+   387→   387→            answer,
+   388→   388→            editing: false,
+   389→   389→            // sudah diperiksa manual oleh mahasiswa
+   390→   390→            needsCheck: false,
+   391→   391→            match: row.mergeIntoId
+   392→   392→              ? row.match
+   393→   393→              : findBestMatch(question, cards, courses),
+   394→   394→          };
+   395→   395→        })
+   396→   396→      );
+   397→   397→    },
+   398→   398→    [cards, courses]
+   399→   399→  );
+   400→   400→
+   401→   401→  const handleCancelEdit = useCallback((localId: string) => {
+   402→   402→    setRows((current) =>
+   403→   403→      current.map((row) =>
+   404→   404→        row.localId === localId ? { ...row, editing: false } : row
+   405→   405→      )
+   406→   406→    );
+   407→   407→  }, []);
+   408→   408→
+   409→   409→  const handleDraftChange = useCallback(
+   410→   410→    (localId: string, field: "question" | "answer", value: string) => {
+   411→   411→      setRows((current) =>
+   412→   412→        current.map((row) =>
+   413→   413→          row.localId === localId
+   414→   414→            ? field === "question"
+   415→   415→              ? { ...row, draftQuestion: value }
+   416→   416→              : { ...row, draftAnswer: value }
+   417→   417→            : row
+   418→   418→        )
+   419→   419→      );
+   420→   420→    },
+   421→   421→    []
+   422→   422→  );
+   423→   423→
+   424→   424→  const handleToggleMerge = useCallback((localId: string) => {
+   425→   425→    setRows((current) =>
+   426→   426→      current.map((row) =>
+   427→   427→        row.localId === localId && row.match
+   428→   428→          ? {
+   429→   429→              ...row,
+   430→   430→              mergeIntoId: row.mergeIntoId ? null : row.match.cardId,
+   431→   431→              checked: true,
+   432→   432→            }
+   433→   433→          : row
+   434→   434→      )
+   435→   435→    );
+   436→   436→  }, []);
+   437→   437→
+   438→   438→  const handleSave = useCallback(async () => {
+   439→   439→    const selected = rows.filter((row) => row.checked);
+   440→   440→    if (selected.length === 0 || saving) return;
+   441→   441→
+   442→   442→    setSaving(true);
+   443→   443→    try {
+   444→   444→      let finalCourseId = "";
+   445→   445→      let courseName = "";
+   446→   446→      if (courseValue === NEW_COURSE_VALUE) {
+   447→   447→        const created = await addCourse(
+   448→   448→          newCourseName.trim(),
+   449→   449→          examDate || undefined
+   450→   450→        );
+   451→   451→        finalCourseId = created.id;
+   452→   452→        courseName = created.name;
+   453→   453→      } else {
+   454→   454→        const course = courses.find((c) => c.id === courseValue);
+   455→   455→        if (!course) return;
+   456→   456→        finalCourseId = course.id;
+   457→   457→        courseName = course.name;
+   458→   458→        if (examDate && examDate !== course.examDate) {
+   459→   459→          updateCourse(course.id, { examDate });
+   460→   460→        }
+   461→   461→      }
+   462→   462→
+   463→   463→      const cleanTopic = topic.trim() || "Materi baru";
+   464→   464→      const newRows = selected.filter((row) => !row.mergeIntoId);
+   465→   465→      const mergedRows = selected.filter((row) => row.mergeIntoId);
+   466→   466→
+   467→   467→      if (newRows.length > 0) {
+   468→   468→        // Kartu disimpan ke database (terikat userId akun ini) — state
+   469→   469→        // lokal menerima kartu resmi dari server.
+   470→   470→        await addCards(
+   471→   471→          newRows.map((row) => ({
+   472→   472→            courseId: finalCourseId,
+   473→   473→            topic: cleanTopic,
+   474→   474→            question: row.question,
+   475→   475→            answer: row.answer,
+   476→   476→            intervalDays: 1,
+   477→   477→            nextReviewDate: todayISO(),
+   478→   478→            correctCount: 0,
+   479→   479→            wrongCount: 0,
+   480→   480→            needsCheck: row.needsCheck,
+   481→   481→            lastResponseSeconds: null,
+   482→   482→          }))
+   483→   483→        );
+   484→   484→      }
+   485→   485→
+   486→   486→      for (const row of mergedRows) {
+   487→   487→        const oldCard = cards.find((c) => c.id === row.mergeIntoId);
+   488→   488→        if (!oldCard) continue;
+   489→   489→        updateCard(oldCard.id, {
+   490→   490→          question: row.question,
+   491→   491→          answer: row.answer,
+   492→   492→          needsCheck: row.needsCheck,
+   493→   493→          topic: oldCard.courseId === finalCourseId ? cleanTopic : oldCard.topic,
+   494→   494→        });
+   495→   495→      }
+   496→   496→
+   497→   497→      const description =
+   498→   498→        mergedRows.length > 0
+   499→   499→          ? `${newRows.length} kartu baru dan ${mergedRows.length} kartu digabung masuk ke ${courseName}. Jadwal tinjau pertama: hari ini.`
+   500→   500→          : `${newRows.length} kartu masuk ke ${courseName}. Jadwal tinjau pertama: hari ini.`;
+   501→   501→      toast({ title: "Kartu tersimpan", description });
+   502→   502→
+   503→   503→      resetForm();
+   504→   504→      onNavigate("beranda");
+   505→   505→    } catch (error) {
+   506→   506→      toast({
+   507→   507→        title: "Gagal menyimpan kartu",
+   508→   508→        description:
+   509→   509→          error instanceof Error
+   510→   510→            ? error.message
+   511→   511→            : "Server tidak merespons. Coba lagi sebentar.",
+   512→   512→        variant: "destructive",
+   513→   513→      });
+   514→   514→    } finally {
+   515→   515→      setSaving(false);
+   516→   516→    }
+   517→   517→  }, [
+   518→   518→    addCards,
+   519→   519→    addCourse,
+   520→   520→    cards,
+   521→   521→    courseValue,
+   522→   522→    courses,
+   523→   523→    examDate,
+   524→   524→    newCourseName,
+   525→   525→    onNavigate,
+   526→   526→    resetForm,
+   527→   527→    rows,
+   528→   528→    saving,
+   529→   529→    toast,
+   530→   530→    topic,
+   531→   531→    updateCard,
+   532→   532→    updateCourse,
+   533→   533→  ]);
+   534→   534→
+   535→   535→  const selectedCourse = courses.find((c) => c.id === courseValue);
+   536→   536→
+   537→   537→  return (
+   538→   538→    <div className="space-y-6">
+   539→   539→      <header>
+   540→   540→        <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">
+   541→   541→          Unggah materi kuliah
+   542→   542→        </h1>
+   543→   543→        <p className="mt-1 text-sm text-ink-soft">
+   544→   544→          Ubah foto catatan, slide, atau PDF menjadi flashcard yang siap
+   545→   545→          dijadwalkan.
+   546→   546→        </p>
+   547→   547→      </header>
+   548→   548→
+   549→   549→      <Stepper step={step} />
+   550→   550→
+   551→   551→      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+   552→   552→        {/* ---------- Kolom kiri: input materi ---------- */}
+   553→   553→        <Card className="gap-0 rounded-xl border-line p-5 shadow-xs sm:p-6">
+   554→   554→          <AIBadge module={1} />
+   555→   555→          <h2 className="mt-3 text-lg font-bold tracking-tight text-ink">
+   556→   556→            Materi sumber
+   557→   557→          </h2>
+   558→   558→
+   559→   559→          <div
+   560→   560→            role="button"
+   561→   561→            tabIndex={0}
+   562→   562→            aria-label="Area unggah file: tarik file ke sini atau tekan untuk memilih file"
+   563→   563→            onClick={() => pickFileRef.current?.click()}
+   564→   564→            onKeyDown={(event) => {
+   565→   565→              if (event.key === "Enter" || event.key === " ") {
+   566→   566→                event.preventDefault();
+   567→   567→                pickFileRef.current?.click();
+   568→   568→              }
+   569→   569→            }}
+   570→   570→            onDragOver={(event) => {
+   571→   571→              event.preventDefault();
+   572→   572→              setDragging(true);
+   573→   573→            }}
+   574→   574→            onDragLeave={() => setDragging(false)}
+   575→   575→            onDrop={(event) => {
+   576→   576→              event.preventDefault();
+   577→   577→              setDragging(false);
+   578→   578→              selectFile(event.dataTransfer.files?.[0] ?? null);
+   579→   579→            }}
+   580→   580→            className={cn(
+   581→   581→              "mt-4 flex min-h-36 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed p-6 text-center transition-colors",
+   582→   582→              dragging
+   583→   583→                ? "border-ai1 bg-ai1-soft"
+   584→   584→                : "border-line bg-canvas hover:border-ai1/40"
+   585→   585→            )}
+   586→   586→          >
+   587→   587→            {file ? (
+   588→   588→              <div className="flex w-full items-center gap-3 text-left">
+   589→   589→                <span
+   590→   590→                  className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-line bg-card"
+   591→   591→                  aria-hidden="true"
+   592→   592→                >
+   593→   593→                  {file.type.startsWith("image/") ? (
+   594→   594→                    <ImageIcon className="size-5 text-ink-soft" />
+   595→   595→                  ) : (
+   596→   596→                    <FileText className="size-5 text-ink-soft" />
+   597→   597→                  )}
+   598→   598→                </span>
+   599→   599→                <div className="min-w-0 flex-1">
+   600→   600→                  <p className="truncate text-sm font-medium text-ink">
+   601→   601→                    {file.name}
+   602→   602→                  </p>
+   603→   603→                  <p className="text-xs text-ink-soft">
+   604→   604→                    {formatBytes(file.size)} · siap dikonversi
+   605→   605→                  </p>
+   606→   606→                </div>
+   607→   607→                <button
+   608→   608→                  type="button"
+   609→   609→                  aria-label="Hapus file terpilih"
+   610→   610→                  onClick={(event) => {
+   611→   611→                    event.stopPropagation();
+   612→   612→                    clearFile();
+   613→   613→                  }}
+   614→   614→                  className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-line bg-card text-ink-soft transition-colors hover:bg-shell hover:text-ink"
+   615→   615→                >
+   616→   616→                  <X className="size-4" aria-hidden="true" />
+   617→   617→                </button>
+   618→   618→              </div>
+   619→   619→            ) : (
+   620→   620→              <>
+   621→   621→                <ImagePlus className="size-8 text-ink-soft" aria-hidden="true" />
+   622→   622→                <p className="text-sm font-medium text-ink-soft">
+   623→   623→                  Tarik foto catatan, slide, atau PDF ke sini
+   624→   624→                </p>
+   625→   625→                <p className="text-xs text-ink-soft">
+   626→   626→                  JPG, PNG, atau PDF · maks {MAX_FILE_MB} MB
+   627→   627→                </p>
+   628→   628→              </>
+   629→   629→            )}
+   630→   630→          </div>
+   631→   631→
+   632→   632→          <div className="mt-3 flex flex-wrap gap-2">
+   633→   633→            <Button
+   634→   634→              type="button"
+   635→   635→              variant="outline"
+   636→   636→              onClick={() => pickFileRef.current?.click()}
+   637→   637→              className="h-10 border-line"
+   638→   638→            >
+   639→   639→              <FileUp className="size-4" aria-hidden="true" />
+   640→   640→              Pilih file
+   641→   641→            </Button>
+   642→   642→            <Button
+   643→   643→              type="button"
+   644→   644→              variant="outline"
+   645→   645→              onClick={() => captureRef.current?.click()}
+   646→   646→              className="h-10 border-line"
+   647→   647→            >
+   648→   648→              <Camera className="size-4" aria-hidden="true" />
+   649→   649→              Ambil foto
+   650→   650→            </Button>
+   651→   651→          </div>
+   652→   652→
+   653→   653→          <input
+   654→   654→            ref={pickFileRef}
+   655→   655→            type="file"
+   656→   656→            accept="image/*,.pdf"
+   657→   657→            className="hidden"
+   658→   658→            onChange={(event) => {
+   659→   659→              selectFile(event.target.files?.[0] ?? null);
+   660→   660→              event.target.value = "";
+   661→   661→            }}
+   662→   662→          />
+   663→   663→          <input
+   664→   664→            ref={captureRef}
+   665→   665→            type="file"
+   666→   666→            accept="image/*"
+   667→   667→            capture="environment"
+   668→   668→            className="hidden"
+   669→   669→            onChange={(event) => {
+   670→   670→              selectFile(event.target.files?.[0] ?? null);
+   671→   671→              event.target.value = "";
+   672→   672→            }}
+   673→   673→          />
+   674→   674→
+   675→   675→          <div className="mt-4 space-y-4">
+   676→   676→            <div className="space-y-2">
+   677→   677→              <Label htmlFor="upload-course" className="text-ink">
+   678→   678→                Mata kuliah
+   679→   679→              </Label>
+   680→   680→              <Select value={courseValue} onValueChange={handleCourseChange}>
+   681→   681→                <SelectTrigger
+   682→   682→                  id="upload-course"
+   683→   683→                  className="h-10 w-full border-line bg-card"
+   684→   684→                >
+   685→   685→                  <SelectValue placeholder="Pilih mata kuliah" />
+   686→   686→                </SelectTrigger>
+   687→   687→                <SelectContent>
+   688→   688→                  {courses.map((course) => (
+   689→   689→                    <SelectItem key={course.id} value={course.id}>
+   690→   690→                      {course.name}
+   691→   691→                    </SelectItem>
+   692→   692→                  ))}
+   693→   693→                  <SelectItem value={NEW_COURSE_VALUE}>
+   694→   694→                    <span className="flex items-center gap-2">
+   695→   695→                      <Plus className="size-3.5" aria-hidden="true" />
+   696→   696→                      Tambah mata kuliah baru…
+   697→   697→                    </span>
+   698→   698→                  </SelectItem>
+   699→   699→                </SelectContent>
+   700→   700→              </Select>
+   701→   701→            </div>
+   702→   702→
+   703→   703→            {courseValue === NEW_COURSE_VALUE && (
+   704→   704→              <div className="space-y-2">
+   705→   705→                <Label htmlFor="upload-new-course" className="text-ink">
+   706→   706→                  Nama mata kuliah baru
+   707→   707→                </Label>
+   708→   708→                <Input
+   709→   709→                  id="upload-new-course"
+   710→   710→                  value={newCourseName}
+   711→   711→                  onChange={(event) => setNewCourseName(event.target.value)}
+   712→   712→                  placeholder="mis. Statistika Dasar"
+   713→   713→                  className="h-10 border-line bg-card"
+   714→   714→                />
+   715→   715→              </div>
+   716→   716→            )}
+   717→   717→
+   718→   718→            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+   719→   719→              <div className="space-y-2">
+   720→   720→                <Label htmlFor="upload-topic" className="text-ink">
+   721→   721→                  Topik atau bab
+   722→   722→                </Label>
+   723→   723→                <Input
+   724→   724→                  id="upload-topic"
+   725→   725→                  value={topic}
+   726→   726→                  onChange={(event) => setTopic(event.target.value)}
+   727→   727→                  placeholder={
+   728→   728→                    selectedCourse
+   729→   729→                      ? `mis. bab dari ${selectedCourse.name}`
+   730→   730→                      : "mis. Deadlock"
+   731→   731→                  }
+   732→   732→                  className="h-10 border-line bg-card"
+   733→   733→                />
+   734→   734→              </div>
+   735→   735→              <div className="space-y-2">
+   736→   736→                <Label htmlFor="upload-exam" className="text-ink">
+   737→   737→                  Tanggal ujian
+   738→   738→                </Label>
+   739→   739→                <Input
+   740→   740→                  id="upload-exam"
+   741→   741→                  type="date"
+   742→   742→                  value={examDate}
+   743→   743→                  onChange={(event) => setExamDate(event.target.value)}
+   744→   744→                  className="h-10 border-line bg-card"
+   745→   745→                />
+   746→   746→              </div>
+   747→   747→            </div>
+   748→   748→          </div>
+   749→   749→
+   750→   750→          <Button
+   751→   751→            type="button"
+   752→   752→            onClick={handleConvert}
+   753→   753→            disabled={converting}
+   754→   754→            className="mt-5 h-11 w-full rounded-lg bg-ai1 text-white hover:bg-ai1/90"
+   755→   755→          >
+   756→   756→            {converting ? (
+   757→   757→              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+   758→   758→            ) : (
+   759→   759→              <ScanText className="size-4" aria-hidden="true" />
+   760→   760→            )}
+   761→   761→            {converting ? "Mengonversi…" : "Konversi ke teks"}
+   762→   762→          </Button>
+   763→   763→
+   764→   764→          {switchNotice && (
+   765→   765→            <p
+   766→   766→              role="status"
+   767→   767→              aria-live="polite"
+   768→   768→              className="mt-3 flex items-start gap-2 rounded-lg border border-line bg-shell px-3 py-2 text-xs font-medium text-ink"
+   769→   769→            >
+   770→   770→              <Loader2
+   771→   771→                className="mt-0.5 size-3.5 shrink-0 animate-spin text-ink-soft"
+   772→   772→                aria-hidden="true"
+   773→   773→              />
+   774→   774→              {switchNotice}
+   775→   775→            </p>
+   776→   776→          )}
+   777→   777→
+   778→   778→          {error && (
+   779→   779→            <p
+   780→   780→              role="alert"
+   781→   781→              className="mt-3 flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs font-medium text-destructive"
+   782→   782→            >
+   783→   783→              <AlertTriangle
+   784→   784→                className="mt-0.5 size-3.5 shrink-0"
+   785→   785→                aria-hidden="true"
+   786→   786→              />
+   787→   787→              {error}
+   788→   788→            </p>
+   789→   789→          )}
+   790→   790→
+   791→   791→          <p className="mt-3 text-xs leading-relaxed text-ink-soft">
+   792→   792→            Materi hanya dipakai untuk belajarmu. Pastikan materi hanya
+   793→   793→            digunakan untuk belajar pribadi dan kamu bisa menghapusnya kapan
+   794→   794→            saja.
+   795→   795→          </p>
+   796→   796→        </Card>
+   797→   797→
+   798→   798→        {/* ---------- Kolom kanan: hasil konversi ---------- */}
+   799→   799→        <div ref={resultRef} className="scroll-mt-24">
+   800→   800→          <ConversionResultPanel
+   801→   801→            result={result}
+   802→   802→            file={file}
+   803→   803→            previewUrl={previewUrl}
+   804→   804→            busy={converting}
+   805→   805→            textValue={textValue}
+   806→   806→            draftValue={textDraft}
+   807→   807→            editingText={editingText}
+   808→   808→            textAccepted={textAccepted}
+   809→   809→            onDraftChange={setTextDraft}
+   810→   810→            onStartEditText={handleStartEditText}
+   811→   811→            onFinishEditText={handleFinishEditText}
+   812→   812→            onCancelEditText={handleCancelEditText}
+   813→   813→            onAcceptText={handleAcceptText}
+   814→   814→            onReset={resetForm}
+   815→   815→          />
+   816→   816→        </div>
+   817→   817→      </div>
+   818→   818→
+   819→   819→      {/* ---------- Panel bawah: kartu yang diusulkan ---------- */}
+   820→   820→      {result && (
+   821→   821→        <div ref={cardsRef} className="scroll-mt-24">
+   822→   822→          <ProposedCardsPanel
+   823→   823→            rows={rows}
+   824→   824→            saving={saving}
+   825→   825→            active={step === 3}
+   826→   826→            onToggleChecked={handleToggleChecked}
+   827→   827→            onStartEdit={handleStartEdit}
+   828→   828→            onFinishEdit={handleFinishEdit}
+   829→   829→            onCancelEdit={handleCancelEdit}
+   830→   830→            onDraftChange={handleDraftChange}
+   831→   831→            onToggleMerge={handleToggleMerge}
+   832→   832→            onCancelAll={resetForm}
+   833→   833→            onSave={handleSave}
+   834→   834→          />
+   835→   835→        </div>
+   836→   836→      )}
+   837→   837→    </div>
+   838→   838→  );
+   839→   839→}
+   840→   840→
