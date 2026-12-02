@@ -53,6 +53,75 @@ export function computeNextInterval(
   return next;
 }
 
+/** Tahap tangga yang paling dekat (dan tidak melebihi) sebuah interval. */
+export function nearestLadderRung(intervalDays: number): LadderStep {
+  let rung: LadderStep = INTERVAL_LADDER[0];
+  for (const step of INTERVAL_LADDER) {
+    if (step <= intervalDays) rung = step;
+  }
+  return rung;
+}
+
+/**
+ * Penjelasan transparan untuk rekomendasi interval kartu yang sedang aktif.
+ * Dipakai panel "Kenapa jadwal ini?" di sesi tinjau (Fase 3) dan berubah
+ * dinamis mengikuti kondisi kartu: riwayat benar/salah, jarak ujian,
+ * kecepatan respons terakhir, serta interval manual pilihan pengguna.
+ */
+export function explainScheduleRecommendation(
+  card: Pick<
+    Flashcard,
+    "intervalDays" | "correctCount" | "wrongCount" | "lastResponseSeconds"
+  >,
+  daysToExam: number | null,
+  recommendedInterval: number,
+  isManual = false
+): string {
+  const parts: string[] = [];
+
+  if (isManual) {
+    parts.push(
+      `kamu mengatur interval secara manual ke ${recommendedInterval} hari sehingga saran AI diganti pilihanmu`
+    );
+  } else if (card.correctCount >= 2) {
+    if (recommendedInterval > card.intervalDays) {
+      parts.push(
+        `penguasaanmu sudah baik (${card.correctCount}x benar) sehingga interval diperpanjang ke tahap berikutnya (${recommendedInterval} hari)`
+      );
+    } else {
+      parts.push(
+        `penguasaanmu sudah baik (${card.correctCount}x benar) dan interval bertahan di ${recommendedInterval} hari`
+      );
+    }
+  } else if (card.wrongCount > 0) {
+    parts.push(
+      `kartu ini sempat ${card.wrongCount}x salah dijawab sehingga interval dibuat pendek (${recommendedInterval} hari) agar ingatan diperkuat dulu`
+    );
+  } else if (recommendedInterval > card.intervalDays) {
+    parts.push(
+      `kartu masih di tahap awal, interval naik mengikuti tangga 1 → 3 → 7 → 14 ke ${recommendedInterval} hari`
+    );
+  } else {
+    parts.push(
+      `interval bertahan di ${recommendedInterval} hari sesuai tangga 1 → 3 → 7 → 14`
+    );
+  }
+
+  if (daysToExam !== null && daysToExam >= 0 && daysToExam < 7) {
+    parts.push(
+      `ujian tinggal ${daysToExam} hari lagi sehingga interval dipersingkat agar materi matang sebelum ujian`
+    );
+  }
+
+  if (card.lastResponseSeconds !== null && card.lastResponseSeconds >= 25) {
+    parts.push(
+      `respons terakhirmu ${card.lastResponseSeconds} detik (agak lama) sehingga kartu ini dipantau lebih ketat`
+    );
+  }
+
+  return `Kenapa: ${parts.join(", ")}.`;
+}
+
 /**
  * Penjelasan transparan untuk keputusan penjadwalan (AI 2).
  * Dipakai pada panel "Kenapa jadwal ini?" di sesi tinjau.

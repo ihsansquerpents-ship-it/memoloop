@@ -9,7 +9,9 @@ import type {
 } from "@/components/ui/toast"
 
 const TOAST_LIMIT = 1
-const TOAST_REMOVE_DELAY = 1000000
+// Auto-dismiss 5 detik: toast adalah umpan balik singkat dan tidak boleh
+// menutupi panel AI 2 di sesi tinjau dalam waktu lama.
+const TOAST_REMOVE_DELAY = 5000
 
 type ToasterToast = ToastProps & {
   id: string

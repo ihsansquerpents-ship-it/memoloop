@@ -83,7 +83,7 @@ export default function Page() {
                 />
               )}
               {tab === "unggah" && <UploadScreen onNavigate={setTab} />}
-              {tab === "tinjau" && <ReviewScreen />}
+              {tab === "tinjau" && <ReviewScreen onNavigate={setTab} />}
             </motion.div>
           </AnimatePresence>
         </div>

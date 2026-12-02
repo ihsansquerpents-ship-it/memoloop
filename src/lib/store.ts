@@ -54,7 +54,15 @@ interface MemoLoopStore {
   deleteCard: (id: string) => void;
   addCards: (newCards: Array<Omit<Flashcard, "id" | "createdAt">>) => void;
 
-  recordReview: (cardId: string, rating: Rating, responseSeconds: number) => void;
+  recordReview: (
+    cardId: string,
+    rating: Rating,
+    responseSeconds: number,
+    /** Interval kustom pilihan pengguna (Fase 3): bila diisi, menggantikan
+     *  saran AI 2 untuk penilaian selain "Lagi". Log tetap jujur mencatat
+     *  interval yang benar-benar diterapkan. */
+    manualIntervalDays?: number
+  ) => void;
 
   setRecommendationDecision: (id: string, decision: RecommendationDecision) => void;
 
@@ -150,14 +158,22 @@ export const useMemoLoopStore = create<MemoLoopStore>()(
           ],
         })),
 
-      recordReview: (cardId, rating, responseSeconds) => {
+      recordReview: (cardId, rating, responseSeconds, manualIntervalDays) => {
         const state = get();
         const card = state.cards.find((c) => c.id === cardId);
         if (!card) return;
 
         const course = state.courses.find((c) => c.id === card.courseId);
         const daysToExam = course ? daysBetweenISO(todayISO(), course.examDate) : null;
-        const intervalAfter = computeNextInterval(card.intervalDays, rating, daysToExam);
+        const suggested = computeNextInterval(card.intervalDays, rating, daysToExam);
+        // Interval manual hanya berlaku untuk penilaian selain "Lagi" —
+        // "Lagi" selalu mereset ke 1 hari sesuai aturan tangga interval.
+        const intervalAfter =
+          rating !== "Lagi" &&
+          manualIntervalDays !== undefined &&
+          manualIntervalDays > 0
+            ? manualIntervalDays
+            : suggested;
         const isCorrect = rating === "Baik" || rating === "Mudah";
 
         const log: ReviewLog = {
