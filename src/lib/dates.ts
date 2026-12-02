@@ -28,10 +28,11 @@ export function daysBetweenISO(from: string, to: string): number {
   return Math.round((b - a) / 86_400_000);
 }
 
-/** "Senin, 4 November 2025". */
+/** "Senin, 4 November 2025". Aman untuk tanggal kosong/invalid. */
 export function formatIndoFullDate(iso: string): string {
   const [y, m, d] = iso.split("-").map(Number);
   const date = new Date(y, m - 1, d);
+  if (Number.isNaN(date.getTime())) return "—";
   return new Intl.DateTimeFormat("id-ID", {
     weekday: "long",
     day: "numeric",
@@ -40,10 +41,11 @@ export function formatIndoFullDate(iso: string): string {
   }).format(date);
 }
 
-/** "4 Nov 2025". */
+/** "4 Nov 2025". Aman untuk tanggal kosong/invalid. */
 export function formatIndoShortDate(iso: string): string {
   const [y, m, d] = iso.split("-").map(Number);
   const date = new Date(y, m - 1, d);
+  if (Number.isNaN(date.getTime())) return "—";
   return new Intl.DateTimeFormat("id-ID", {
     day: "numeric",
     month: "short",

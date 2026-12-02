@@ -46,6 +46,8 @@ interface MemoLoopStore {
 
   updateProfile: (patch: Partial<UserProfile>) => void;
   updateCourse: (id: string, patch: Partial<Course>) => void;
+  /** Tambah mata kuliah baru; bila nama sudah ada, kembalikan yang lama. */
+  addCourse: (name: string, examDate?: string) => Course;
   deleteCardsOfCourse: (courseId: string) => void;
 
   updateCard: (id: string, patch: Partial<Flashcard>) => void;
@@ -90,6 +92,31 @@ export const useMemoLoopStore = create<MemoLoopStore>()(
             course.id === id ? { ...course, ...patch } : course
           ),
         })),
+
+      addCourse: (name, examDate) => {
+        const trimmed = name.trim();
+        const existing = get().courses.find(
+          (course) => course.name.toLowerCase() === trimmed.toLowerCase()
+        );
+        if (existing) {
+          if (examDate && examDate !== existing.examDate) {
+            set((state) => ({
+              courses: state.courses.map((course) =>
+                course.id === existing.id ? { ...course, examDate } : course
+              ),
+            }));
+            return { ...existing, examDate };
+          }
+          return existing;
+        }
+        const course: Course = {
+          id: `course-${uuidv4()}`,
+          name: trimmed,
+          examDate: examDate ?? "",
+        };
+        set((state) => ({ courses: [...state.courses, course] }));
+        return course;
+      },
 
       deleteCardsOfCourse: (courseId) =>
         set((state) => ({

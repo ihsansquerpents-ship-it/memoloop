@@ -82,7 +82,7 @@ export default function Page() {
                   onOpenPrivacy={() => setPrivacyOpen(true)}
                 />
               )}
-              {tab === "unggah" && <UploadScreen />}
+              {tab === "unggah" && <UploadScreen onNavigate={setTab} />}
               {tab === "tinjau" && <ReviewScreen />}
             </motion.div>
           </AnimatePresence>

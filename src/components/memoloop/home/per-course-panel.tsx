@@ -46,7 +46,10 @@ export function PerCoursePanel({
               </div>
               <div className="mt-1 flex items-center gap-1.5 text-xs text-ink-soft">
                 <CalendarDays className="size-3.5" aria-hidden="true" />
-                {stat?.daysToExam !== null && stat?.daysToExam !== undefined ? (
+                {!course.examDate ? (
+                  <span>Belum ada jadwal ujian</span>
+                ) : stat?.daysToExam !== null &&
+                  stat?.daysToExam !== undefined ? (
                   <span
                     className={cn(
                       stat.daysToExam <= 7 && "font-semibold text-ink"

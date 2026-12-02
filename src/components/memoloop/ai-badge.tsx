@@ -22,9 +22,12 @@ const MODULES = {
 
 export function AIBadge({
   module,
+  label,
   className,
 }: {
   module: 1 | 2 | 3;
+  /** Teks kustom bila konteks memanggil varian, mis. "AI 1 · hasil OCR". */
+  label?: string;
   className?: string;
 }) {
   const config = MODULES[module];
@@ -39,7 +42,7 @@ export function AIBadge({
       )}
     >
       <Icon className="size-3.5" aria-hidden="true" />
-      {config.label}
+      {label ?? config.label}
     </span>
   );
 }
