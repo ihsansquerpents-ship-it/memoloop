@@ -16,10 +16,13 @@ export function Navbar({
   activeTab,
   onTabChange,
   onOpenPrivacy,
+  userName,
 }: {
   activeTab: TabKey;
   onTabChange: (tab: TabKey) => void;
   onOpenPrivacy: () => void;
+  /** Nama pengguna aktif dari sesi — ditampilkan pada sapaan navbar. */
+  userName: string;
 }) {
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-canvas/90 backdrop-blur supports-[backdrop-filter]:bg-canvas/75">
@@ -62,6 +65,13 @@ export function Navbar({
             );
           })}
         </nav>
+
+        <p
+          className="hidden shrink-0 truncate text-sm text-ink-soft lg:block"
+          aria-live="polite"
+        >
+          Halo, <span className="font-semibold text-ink">{userName}</span>
+        </p>
 
         <Button
           type="button"

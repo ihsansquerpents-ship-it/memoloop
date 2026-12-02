@@ -1,14 +1,18 @@
 "use client";
 
 import { useState } from "react";
+import { signOut } from "next-auth/react";
 import {
   BellRing,
   BookOpen,
   Database,
+  Loader2,
+  LogOut,
   RotateCcw,
   ShieldCheck,
   Trash2,
   UserRound,
+  UserX,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -50,6 +54,10 @@ const TARGET_OPTIONS = [10, 15, 20, 25, 30, 40, 50];
  * Isi modal dirender sebagai komponen terpisah: setiap kali modal dibuka,
  * komponen ini terpasang ulang sehingga draf form selalu segar dari store —
  * tanpa perlu setState di dalam effect.
+ *
+ * Sejak fase multi-user: seluruh kontrol terhubung ke database akun
+ * (profil, pengingat, jadwal ujian, hapus kartu per mata kuliah, reset
+ * riwayat belajar) ditambah tombol Keluar dan hapus akun permanen.
  */
 export function PrivacyModal({
   open,
@@ -73,12 +81,14 @@ function PrivacyFormBody({
   onOpenChange: (open: boolean) => void;
 }) {
   const profile = useMemoLoopStore((s) => s.profile);
+  const user = useMemoLoopStore((s) => s.user);
   const courses = useMemoLoopStore((s) => s.courses);
   const cards = useMemoLoopStore((s) => s.cards);
   const updateProfile = useMemoLoopStore((s) => s.updateProfile);
   const updateCourse = useMemoLoopStore((s) => s.updateCourse);
   const deleteCardsOfCourse = useMemoLoopStore((s) => s.deleteCardsOfCourse);
-  const resetAllData = useMemoLoopStore((s) => s.resetAllData);
+  const resetProgress = useMemoLoopStore((s) => s.resetProgress);
+  const deleteAccount = useMemoLoopStore((s) => s.deleteAccount);
   const { toast } = useToast();
 
   const [name, setName] = useState(profile.name);
@@ -90,6 +100,10 @@ function PrivacyFormBody({
   );
   const [courseToWipe, setCourseToWipe] = useState<Course | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const cardCountOf = (courseId: string) =>
     cards.filter((card) => card.courseId === courseId).length;
@@ -115,7 +129,8 @@ function PrivacyFormBody({
 
     toast({
       title: "Perubahan disimpan",
-      description: "Profil, pengingat, dan jadwal ujian sudah diperbarui.",
+      description:
+        "Profil, pengingat, dan jadwal ujian sudah diperbarui di akunmu.",
     });
     onOpenChange(false);
   };
@@ -125,19 +140,52 @@ function PrivacyFormBody({
     deleteCardsOfCourse(courseToWipe.id);
     toast({
       title: "Kartu dihapus",
-      description: `Semua kartu ${courseToWipe.name} dan riwayatnya sudah dihapus.`,
+      description: `Semua kartu ${courseToWipe.name} dan riwayatnya sudah dihapus dari akunmu.`,
     });
     setCourseToWipe(null);
   };
 
-  const handleReset = () => {
-    resetAllData();
-    setConfirmReset(false);
-    onOpenChange(false);
-    toast({
-      title: "Seluruh data direset",
-      description: "MemoLoop kembali ke data contoh awal dengan jadwal segar.",
-    });
+  const handleReset = async () => {
+    if (resetting) return;
+    setResetting(true);
+    try {
+      const ok = await resetProgress();
+      if (ok) {
+        setConfirmReset(false);
+        onOpenChange(false);
+        toast({
+          title: "Riwayat belajar direset",
+          description:
+            "Seluruh riwayat tinjauan dihapus dan statistik kartu kembali ke awal. Materimu tetap tersimpan.",
+        });
+      }
+    } finally {
+      setResetting(false);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    if (deletingAccount) return;
+    setDeletingAccount(true);
+    try {
+      const ok = await deleteAccount();
+      if (ok) {
+        // Akun + seluruh datanya sudah terhapus di server — akhiri sesi.
+        await signOut({ callbackUrl: "/login" });
+      }
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await signOut({ callbackUrl: "/login" });
+    } finally {
+      setLoggingOut(false);
+    }
   };
 
   return (
@@ -149,7 +197,8 @@ function PrivacyFormBody({
         </DialogTitle>
         <DialogDescription className="text-sm leading-relaxed text-ink-soft">
           Atur identitas, kebiasaan belajar, dan kendali datamu. Semua data
-          hanya tersimpan di browser ini.
+          tersimpan aman di akun {user?.email ?? "kamu"} dan terisolasi dari
+          mahasiswa lain.
         </DialogDescription>
       </DialogHeader>
 
@@ -291,6 +340,11 @@ function PrivacyFormBody({
               </div>
             </li>
           ))}
+          {courses.length === 0 && (
+            <li className="rounded-lg border border-dashed border-line bg-canvas p-4 text-center text-xs text-ink-soft">
+              Belum ada mata kuliah — unggah materi pertamamu dari tab Unggah.
+            </li>
+          )}
         </ul>
       </section>
 
@@ -303,33 +357,66 @@ function PrivacyFormBody({
           Data &amp; privasi
         </h3>
         <ul className="space-y-1.5 rounded-lg border border-line bg-canvas p-3 text-xs leading-relaxed text-ink-soft">
-          <li>· Catatan dan riwayat belajarmu tersimpan lokal di browser ini.</li>
+          <li>
+            · Catatan dan riwayat belajarmu tersimpan aman di akun saya,
+            terisolasi dari mahasiswa lain.
+          </li>
           <li>· Rekomendasi tidak membandingkan kamu dengan mahasiswa lain.</li>
-          <li>· Data bisa diedit atau dihapus kapan saja, sepenuhnya di bawah kendalimu.</li>
+          <li>
+            · Data bisa diedit atau dihapus kapan saja, sepenuhnya di bawah
+            kendalimu.
+          </li>
         </ul>
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => setConfirmReset(true)}
-          className="h-10 w-full border-destructive/30 text-destructive hover:bg-destructive/5 hover:text-destructive"
-        >
-          <RotateCcw className="size-4" aria-hidden="true" />
-          Reset seluruh data MemoLoop
-        </Button>
+        <div className="space-y-2">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setConfirmReset(true)}
+            className="h-10 w-full border-destructive/30 text-destructive hover:bg-destructive/5 hover:text-destructive"
+          >
+            <RotateCcw className="size-4" aria-hidden="true" />
+            Reset riwayat belajar
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setConfirmDeleteAccount(true)}
+            className="h-10 w-full border-destructive/30 text-destructive hover:bg-destructive/5 hover:text-destructive"
+          >
+            <UserX className="size-4" aria-hidden="true" />
+            Hapus akun secara permanen
+          </Button>
+        </div>
       </section>
 
       <DialogFooter className="gap-2 border-t border-line pt-4">
         <Button
           type="button"
           variant="outline"
-          onClick={() => onOpenChange(false)}
+          onClick={() => void handleLogout()}
+          disabled={loggingOut}
           className="h-10 border-line bg-card text-ink hover:bg-shell"
         >
-          Tutup
+          {loggingOut ? (
+            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+          ) : (
+            <LogOut className="size-4" aria-hidden="true" />
+          )}
+          Keluar
         </Button>
-        <Button type="button" onClick={handleSave} className="h-10 px-5">
-          Simpan perubahan
-        </Button>
+        <div className="flex flex-1 flex-wrap justify-end gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => onOpenChange(false)}
+            className="h-10 border-line bg-card text-ink hover:bg-shell"
+          >
+            Tutup
+          </Button>
+          <Button type="button" onClick={handleSave} className="h-10 px-5">
+            Simpan perubahan
+          </Button>
+        </div>
       </DialogFooter>
 
       <AlertDialog
@@ -367,11 +454,13 @@ function PrivacyFormBody({
         <AlertDialogContent className="rounded-xl border-line">
           <AlertDialogHeader>
             <AlertDialogTitle className="text-ink">
-              Reset seluruh data?
+              Reset riwayat belajar?
             </AlertDialogTitle>
             <AlertDialogDescription className="leading-relaxed">
-              Semua kartu, riwayat tinjauan, dan pengaturan akan dikembalikan ke
-              data contoh awal. Tindakan ini tidak bisa dibatalkan.
+              Semua riwayat tinjauan akan dihapus dan statistik kartu
+              dikembalikan ke awal (interval 1 hari, jadwal tinjau hari ini).
+              Materi, mata kuliah, dan pengaturan akunmu tetap tersimpan.
+              Tindakan ini tidak bisa dibatalkan.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -379,10 +468,53 @@ function PrivacyFormBody({
               Batal
             </AlertDialogCancel>
             <AlertDialogAction
-              onClick={handleReset}
+              onClick={(event) => {
+                event.preventDefault();
+                void handleReset();
+              }}
+              disabled={resetting}
               className="bg-destructive text-white hover:bg-destructive/90"
             >
-              Ya, reset semua
+              {resetting && (
+                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+              )}
+              Ya, reset riwayat
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={confirmDeleteAccount}
+        onOpenChange={setConfirmDeleteAccount}
+      >
+        <AlertDialogContent className="rounded-xl border-line">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-ink">
+              Hapus akun secara permanen?
+            </AlertDialogTitle>
+            <AlertDialogDescription className="leading-relaxed">
+              Akun {user?.email ?? "kamu"} beserta seluruh mata kuliah, kartu,
+              jadwal ujian, dan riwayat belajarmu akan dihapus permanen dari
+              server MemoLoop. Tindakan ini tidak bisa dibatalkan.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="border-line bg-card text-ink hover:bg-shell">
+              Batal
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(event) => {
+                event.preventDefault();
+                void handleDeleteAccount();
+              }}
+              disabled={deletingAccount}
+              className="bg-destructive text-white hover:bg-destructive/90"
+            >
+              {deletingAccount && (
+                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+              )}
+              Ya, hapus akun saya
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

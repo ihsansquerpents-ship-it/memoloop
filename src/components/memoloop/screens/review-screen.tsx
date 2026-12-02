@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { AlertTriangle, ListChecks, LogOut, Play, Sparkles } from "lucide-react";
 
@@ -36,13 +36,24 @@ export function ReviewScreen({
   const cards = useMemoLoopStore((s) => s.cards);
   const profile = useMemoLoopStore((s) => s.profile);
 
-  const [phase, setPhase] = useState<SessionPhase>("pratinjau");
-  /** Snapshot ID kartu sesi — diambil saat sesi dimulai. */
-  const [sessionIds, setSessionIds] = useState<string[]>([]);
+  /** Snapshot ID kartu sesi — diambil saat sesi dimulai. Bila ReviewScreen
+   *  dipasang dengan niat sesi dari Beranda (rekomendasi AI 3 / tombol
+   *  "Mulai tinjau hari ini"), sesi dimulai otomatis lewat initializer
+   *  ini — tanpa setState sinkron di dalam efek. */
+  const [sessionIds, setSessionIds] = useState<string[]>(() => {
+    if (!intent) return [];
+    const allCards = useMemoLoopStore.getState().cards;
+    return intent.cardIds.filter((id) => allCards.some((card) => card.id === id));
+  });
   const [sessionIndex, setSessionIndex] = useState(0);
   const [results, setResults] = useState<SessionReviewResult[]>([]);
   /** Label sumber sesi (rekomendasi AI 3 / kartu jatuh tempo). */
-  const [sessionLabel, setSessionLabel] = useState<string | null>(null);
+  const [sessionLabel, setSessionLabel] = useState<string | null>(() =>
+    intent && sessionIds.length > 0 ? intent.label : null
+  );
+  const [phase, setPhase] = useState<SessionPhase>(() =>
+    sessionIds.length > 0 ? "berlangsung" : "pratinjau"
+  );
 
   const today = todayISO();
   const queue = useMemo(
@@ -84,36 +95,29 @@ export function ReviewScreen({
     });
   };
 
-  /** Sesi terfilter dari rekomendasi AI 3 / tombol Beranda: mulai otomatis
-   *  dengan kartu (dan urutan) yang dikirim tab sebelumnya. */
+  /** Sesi terfilter dari rekomendasi AI 3 / tombol Beranda: kartu (dan
+   *  urutannya) sudah diambil lewat initializer di atas saat komponen
+   *  terpasang. Efek ini hanya menyinkronkan sistem eksternal — menutup
+   *  niat di tab sebelumnya dan memberi umpan balik toast. */
+  const intentConsumedRef = useRef(false);
   useEffect(() => {
-    if (!intent) return;
+    if (!intent || intentConsumedRef.current) return;
+    intentConsumedRef.current = true;
     onConsumeIntent?.();
 
-    const allCards = useMemoLoopStore.getState().cards;
-    const available = intent.cardIds.filter((id) =>
-      allCards.some((card) => card.id === id)
-    );
-
-    if (available.length === 0) {
+    if (sessionIds.length === 0) {
       toast({
         title: "Kartu tidak tersedia",
         description:
           "Kartu rekomendasi ini sudah tidak ada. Buka antrean tinjau untuk memilih kartu lain.",
       });
-      return;
+    } else {
+      toast({
+        title: "Sesi rekomendasi dimulai",
+        description: `${sessionIds.length} kartu dari ${intent.label}.`,
+      });
     }
-
-    setSessionIds(available);
-    setSessionIndex(0);
-    setResults([]);
-    setSessionLabel(intent.label);
-    setPhase("berlangsung");
-    toast({
-      title: "Sesi rekomendasi dimulai",
-      description: `${available.length} kartu dari ${intent.label}.`,
-    });
-  }, [intent, onConsumeIntent, toast]);
+  }, [intent, sessionIds.length, onConsumeIntent, toast]);
 
   const handleRated = (result: SessionReviewResult) => {
     setResults((prev) => [...prev, result]);

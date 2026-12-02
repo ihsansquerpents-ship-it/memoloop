@@ -388,7 +388,7 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
     );
   }, []);
 
-  const handleSave = useCallback(() => {
+  const handleSave = useCallback(async () => {
     const selected = rows.filter((row) => row.checked);
     if (selected.length === 0 || saving) return;
 
@@ -397,7 +397,10 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
       let finalCourseId = "";
       let courseName = "";
       if (courseValue === NEW_COURSE_VALUE) {
-        const created = addCourse(newCourseName.trim(), examDate || undefined);
+        const created = await addCourse(
+          newCourseName.trim(),
+          examDate || undefined
+        );
         finalCourseId = created.id;
         courseName = created.name;
       } else {
@@ -415,7 +418,9 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
       const mergedRows = selected.filter((row) => row.mergeIntoId);
 
       if (newRows.length > 0) {
-        addCards(
+        // Kartu disimpan ke database (terikat userId akun ini) — state
+        // lokal menerima kartu resmi dari server.
+        await addCards(
           newRows.map((row) => ({
             courseId: finalCourseId,
             topic: cleanTopic,
@@ -450,6 +455,15 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
 
       resetForm();
       onNavigate("beranda");
+    } catch (error) {
+      toast({
+        title: "Gagal menyimpan kartu",
+        description:
+          error instanceof Error
+            ? error.message
+            : "Server tidak merespons. Coba lagi sebentar.",
+        variant: "destructive",
+      });
     } finally {
       setSaving(false);
     }

@@ -10,7 +10,9 @@ const nextConfig: NextConfig = {
   allowedDevOrigins: [
     "http://localhost:3000",
     "https://*.space-z.ai",
+    "http://*.space-z.ai",
     "https://*.chat.z.ai",
+    "http://*.chat.z.ai",
   ],
 };
 

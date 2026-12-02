@@ -15,8 +15,9 @@ export function PrivacyStrip({ onOpenPrivacy }: { onOpenPrivacy: () => void }) {
         <Lock className="size-4 text-ink-soft" />
       </span>
       <p className="flex-1 text-sm leading-relaxed text-ink-soft">
-        Catatan dan riwayat belajarmu bersifat pribadi, dienkripsi, dan hanya
-        dipakai untuk personalisasi. Kamu bisa menghapusnya kapan saja.{" "}
+        Catatan dan riwayat belajarmu tersimpan aman di akun saya — bersifat
+        pribadi, tidak dibandingkan dengan mahasiswa lain, dan bisa saya hapus
+        kapan saja.{" "}
         <button
           type="button"
           onClick={onOpenPrivacy}

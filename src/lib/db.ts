@@ -1,13 +1,3 @@
-import { PrismaClient } from '@prisma/client'
-
-const globalForPrisma = globalThis as unknown as {
-  prisma: PrismaClient | undefined
-}
-
-export const db =
-  globalForPrisma.prisma ??
-  new PrismaClient({
-    log: ['query'],
-  })
-
-if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = db
+// Kompatibilitas: modul lama yang mengimpor `db` tetap berfungsi —
+// satu-satunya koneksi Prisma tetap lewat singleton di prisma.ts.
+export { prisma as db } from "./prisma";

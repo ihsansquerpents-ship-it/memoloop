@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { buildFallbackContent } from "@/lib/fallback-content";
+import { getSessionUser } from "@/lib/server/session";
 import type { ProposedCard } from "@/lib/extraction";
 
 /**
@@ -11,6 +12,10 @@ import type { ProposedCard } from "@/lib/extraction";
  * dipasang atau terjadi error jaringan/kuota, endpoint tetap membalas 200
  * dengan respons simulasi realistis (mode fallback) agar aplikasi tetap
  * bisa diuji sampai tuntas.
+ *
+ * Sejak fase multi-user: sesi pengguna aktif divalidasi lebih dulu —
+ * permintaan tanpa sesi ditolak 401. Kartu terkonfirmasi lalu disimpan
+ * lewat POST /api/cards dengan userId pemilik akun ini.
  */
 
 export const runtime = "nodejs";
@@ -143,6 +148,15 @@ async function callGemini(
 }
 
 export async function POST(request: NextRequest) {
+  // Gerbang sesi: hanya pengguna terautentikasi boleh memproses materi.
+  const user = await getSessionUser(request);
+  if (!user) {
+    return NextResponse.json(
+      { error: "Sesi tidak valid. Silakan masuk kembali." },
+      { status: 401 }
+    );
+  }
+
   let form: FormData;
   try {
     form = await request.formData();

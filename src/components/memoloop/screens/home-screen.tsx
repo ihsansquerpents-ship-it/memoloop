@@ -7,6 +7,7 @@ import { PerCoursePanel } from "@/components/memoloop/home/per-course-panel";
 import { RecommendationPanel } from "@/components/memoloop/home/recommendation-panel";
 import { ReminderBanner } from "@/components/memoloop/home/reminder-banner";
 import { RetentionPanel } from "@/components/memoloop/home/retention-panel";
+import { OnboardingEmpty } from "@/components/memoloop/home/onboarding-empty";
 import { PrivacyStrip } from "@/components/memoloop/privacy-strip";
 import { SummaryCards } from "@/components/memoloop/home/summary-cards";
 import { Button } from "@/components/ui/button";
@@ -52,6 +53,7 @@ export function HomeScreen({
     (s) => s.setRecommendationDecision
   );
   const updateProfile = useMemoLoopStore((s) => s.updateProfile);
+  const loadDemoMaterial = useMemoLoopStore((s) => s.loadDemoMaterial);
   const { toast } = useToast();
 
   const today = todayISO();
@@ -59,6 +61,7 @@ export function HomeScreen({
   /** Menit sejak tengah malam saat ini — diperbarui tiap 30 detik. */
   const [nowMinutes, setNowMinutes] = useState<number | null>(null);
   const [reminderDismissed, setReminderDismissed] = useState(false);
+  const [demoLoading, setDemoLoading] = useState(false);
 
   useEffect(() => {
     const tick = () => {
@@ -181,6 +184,50 @@ export function HomeScreen({
         : "Kamu bisa mengaktifkannya kembali kapan saja.",
     });
   };
+
+  /** Muat 2 mata kuliah contoh + kartu jatuh tempo ke akun kosong. */
+  const handleLoadDemo = async () => {
+    if (demoLoading) return;
+    setDemoLoading(true);
+    try {
+      const ok = await loadDemoMaterial();
+      if (ok) {
+        toast({
+          title: "Materi contoh dimuat",
+          description:
+            "Dua mata kuliah dengan kartu jatuh tempo kini tersedia di akunmu. Selamat mencoba!",
+        });
+      }
+    } finally {
+      setDemoLoading(false);
+    }
+  };
+
+  // Onboarding: akun baru tanpa materi — dua pilihan aksi pertama.
+  if (courses.length === 0) {
+    return (
+      <div className="space-y-6">
+        <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">
+              Halo, {profile.name}
+            </h1>
+            <p className="mt-1 text-sm text-ink-soft">
+              {formatIndoFullDate(today)} · Selamat datang di MemoLoop.
+            </p>
+          </div>
+        </header>
+
+        <OnboardingEmpty
+          onStartUpload={() => onNavigate("unggah")}
+          onLoadDemo={() => void handleLoadDemo()}
+          loadingDemo={demoLoading}
+        />
+
+        <PrivacyStrip onOpenPrivacy={onOpenPrivacy} />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

@@ -1,8 +1,12 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
-
-// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
-// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+// Skema database MemoLoop — multi-user dengan isolasi data per pengguna.
+// Setiap baris Course/Flashcard/ReviewLog memuat userId dan berelasi ke User
+// dengan onDelete: Cascade sehingga penghapusan akun membersihkan seluruh
+// datanya. Semua query server WAJIB memfilter userId sesi aktif.
+//
+// Catatan lingkungan: sandbox ini menyediakan Prisma dengan klien SQLite
+// (file db/custom.db). Struktur model identik dengan spesifikasi MySQL;
+// migrasi ke MySQL cukup mengganti provider dan menambah anotasi @db.Text
+// pada kolom teks panjang.
 
 generator client {
   provider = "prisma-client-js"
@@ -14,19 +18,66 @@ datasource db {
 }
 
 model User {
-  id        String   @id @default(cuid())
-  email     String   @unique
-  name      String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id             String    @id @default(cuid())
+  name           String
+  email          String    @unique
+  passwordHash   String
+  dailyTarget    Int       @default(20)
+  reminderActive Boolean   @default(true)
+  reminderTime   String    @default("19:30")
+  createdAt      DateTime  @default(now())
+  courses        Course[]
+  flashcards     Flashcard[]
+  reviewLogs     ReviewLog[]
 }
 
-model Post {
-  id        String   @id @default(cuid())
-  title     String
-  content   String?
-  published Boolean  @default(false)
-  authorId  String
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+model Course {
+  id         String     @id @default(cuid())
+  userId     String
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name       String
+  examDate   DateTime?
+  createdAt  DateTime   @default(now())
+  flashcards Flashcard[]
+
+  @@index([userId])
+}
+
+model Flashcard {
+  id                  String      @id @default(cuid())
+  userId              String
+  user                User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  courseId            String
+  course              Course      @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  topic               String
+  question            String
+  answer              String
+  intervalDays        Int         @default(1)
+  nextReviewDate      DateTime
+  correctCount        Int         @default(0)
+  wrongCount          Int         @default(0)
+  needsCheck          Boolean     @default(false)
+  lastResponseSeconds Int?
+  createdAt           DateTime    @default(now())
+  reviewLogs          ReviewLog[]
+
+  @@index([userId])
+  @@index([courseId])
+  @@index([nextReviewDate])
+}
+
+model ReviewLog {
+  id              String    @id @default(cuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cardId          String
+  card            Flashcard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  reviewedAt      DateTime  @default(now())
+  rating          String
+  responseSeconds Int
+  intervalBefore  Int
+  intervalAfter   Int
+
+  @@index([userId])
+  @@index([cardId])
 }
