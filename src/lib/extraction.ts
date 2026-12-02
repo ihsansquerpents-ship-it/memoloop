@@ -18,10 +18,12 @@ export interface ExtractCardsResponse {
   /**
    * Gaya tampilan catatan: "info" netral (fallback tanpa Gemini API Key —
    * pengguna tinggal memasang key di menu Profil dan privasi) atau
-   * "warning" (panggilan Gemini gagal, mis. key tidak valid atau kuota
-   * habis). Tidak diisi = gaya warning demi kompatibilitas.
+   * "warning" (mis. teks OCR terbaca tetapi Gemini gagal menyusun kartu).
+   * Tidak diisi = gaya warning demi kompatibilitas.
    */
   noteKind?: "info" | "warning";
+  /** Nama model Gemini yang berhasil dipakai (mis. gemini-3.8-flash). */
+  modelUsed?: string;
   extractedText: string;
   lowConfidenceTerms: string[];
   proposedCards: ProposedCard[];

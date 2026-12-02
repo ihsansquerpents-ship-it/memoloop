@@ -2,9 +2,12 @@ import type { ProposedCard } from "./extraction";
 
 /**
  * Fase 2 · Unggah — mode fallback AI 1.
- * Bila GEMINI_API_KEY belum dipasang atau panggilan API gagal (kuota/jaringan),
- * endpoint tetap mengembalikan respons simulasi yang realistis sesuai topik
- * yang diinput pengguna agar seluruh alur aplikasi bisa diuji tanpa hambatan.
+ * Bila Gemini API Key belum dipasang (baik dari perangkat pengguna maupun
+ * process.env), endpoint /api/extract-cards mengembalikan respons simulasi
+ * yang realistis sesuai topik yang diinput pengguna agar seluruh alur
+ * aplikasi bisa diuji tanpa hambatan. Mode ini HANYA aktif saat key kosong —
+ * bila key terpasang namun panggilan gagal, endpoint melaporkan pesan error
+ * ringkas (kuota habis / key ditolak) tanpa simulasi.
  */
 
 interface FallbackContent {
