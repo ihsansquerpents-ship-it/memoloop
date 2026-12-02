@@ -108,6 +108,11 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
   const [examDate, setExamDate] = useState("");
   const [converting, setConverting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * Keterangan loading saat AI 1 beralih ke model cadangan (server padat /
+   * rate limit / model tidak tersedia) — tampil di bawah tombol konversi.
+   */
+  const [switchNotice, setSwitchNotice] = useState<string | null>(null);
 
   const [result, setResult] = useState<ExtractCardsResponse | null>(null);
   const [textValue, setTextValue] = useState("");
@@ -171,6 +176,7 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
     setNewCourseName("");
     setExamDate("");
     setError(null);
+    setSwitchNotice(null);
   }, []);
 
   const handleCourseChange = useCallback(
@@ -243,6 +249,7 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
     }
 
     setError(null);
+    setSwitchNotice(null);
     setConverting(true);
     try {
       const userGeminiKey = readGeminiKey();
@@ -252,6 +259,8 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
         // tanpa melewati /api/extract-cards. Dengan begitu error lokasi
         // jaringan server ("User location is not supported") tidak pernah
         // muncul dan key tidak pernah dikirim ke server MemoLoop.
+        // Bila model utama 503 (padat) / 429 (rate limit) / 404, konversi
+        // otomatis beralih ke model cadangan dalam satu klik yang sama.
         const mimeType = file.type.startsWith("image/")
           ? file.type || "image/jpeg"
           : "application/pdf";
@@ -261,7 +270,8 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
           mimeType,
           base64Data,
           courseName,
-          topic.trim()
+          topic.trim(),
+          (notice) => setSwitchNotice(notice)
         );
         applyResult(direct);
         return;
@@ -296,6 +306,7 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
       );
     } finally {
       setConverting(false);
+      setSwitchNotice(null);
     }
   }, [applyResult, converting, courseValue, courses, file, newCourseName, topic]);
 
@@ -749,6 +760,20 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
             )}
             {converting ? "Mengonversi…" : "Konversi ke teks"}
           </Button>
+
+          {switchNotice && (
+            <p
+              role="status"
+              aria-live="polite"
+              className="mt-3 flex items-start gap-2 rounded-lg border border-line bg-shell px-3 py-2 text-xs font-medium text-ink"
+            >
+              <Loader2
+                className="mt-0.5 size-3.5 shrink-0 animate-spin text-ink-soft"
+                aria-hidden="true"
+              />
+              {switchNotice}
+            </p>
+          )}
 
           {error && (
             <p

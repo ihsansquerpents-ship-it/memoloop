@@ -8,10 +8,13 @@ import {
   GEMINI_API_BASE,
   GEMINI_MODELS,
   GEMINI_RESPONSE_SCHEMA,
+  MODEL_SWITCH_DELAY_MS,
   parseGeminiJson,
   readGeminiCandidate,
   sanitizeGeminiCards,
   sanitizeGeminiTerms,
+  shouldSwitchModel,
+  sleep,
   type GeminiFailure,
   type GeminiParsed,
 } from "@/lib/gemini-extract";
@@ -31,8 +34,10 @@ import {
  *
  * Sesi pengguna aktif divalidasi lebih dulu — permintaan tanpa sesi ditolak
  * 401. Rantai model Gemini: `gemini-3.8-flash` utama, fallback otomatis ke
- * `gemini-3.5-flash-lite` bila 404. Kegagalan lain (429 kuota, 400/403 key
- * ditolak) dilaporkan apa adanya dengan pesan ringkas tanpa simulasi.
+ * `gemini-3.5-flash-lite` bila 404 (model tidak tersedia), 503 (server
+ * padat), atau 429 (rate limit) — dengan jeda ~1,5 detik antar percobaan.
+ * Kegagalan lain (400/403 key ditolak) dilaporkan apa adanya dengan pesan
+ * ringkas tanpa simulasi.
  */
 
 export const runtime = "nodejs";
@@ -153,9 +158,9 @@ async function callGeminiModel(
 }
 
 /**
- * Jalankan rantai model: model utama dulu; hanya kegagalan 404
- * (model tidak tersedia) yang memicu percobaan ke model cadangan.
- * Kegagalan lain langsung dilaporkan apa adanya.
+ * Jalankan rantai model: model utama dulu; kegagalan 404, 503, atau 429
+ * memicu jeda singkat lalu percobaan ke model cadangan. Kegagalan lain
+ * langsung dilaporkan apa adanya.
  */
 async function extractWithGemini(
   apiKey: string,
@@ -165,7 +170,13 @@ async function extractWithGemini(
   topic: string
 ): Promise<GeminiAttempt> {
   let last: GeminiAttempt | null = null;
-  for (const model of GEMINI_MODELS) {
+  for (let index = 0; index < GEMINI_MODELS.length; index += 1) {
+    const model = GEMINI_MODELS[index];
+
+    if (index > 0) {
+      await sleep(MODEL_SWITCH_DELAY_MS);
+    }
+
     const attempt = await callGeminiModel(
       model,
       apiKey,
@@ -176,7 +187,7 @@ async function extractWithGemini(
     );
     if (attempt.ok) return attempt;
     last = attempt;
-    if (attempt.failure.kind !== "not_found") return attempt;
+    if (!shouldSwitchModel(attempt.failure.kind)) return attempt;
   }
   return (
     last ?? {
@@ -274,11 +285,15 @@ export async function POST(request: NextRequest) {
 
   if (!outcome.ok) {
     // Tampilkan pesan error asli yang ringkas — tanpa simulasi.
-    // Kuota habis (429) dipertahankan statusnya; sisanya 502 bad gateway.
-    return NextResponse.json(
-      { error: outcome.failure.message },
-      { status: outcome.failure.kind === "quota" ? 429 : 502 }
-    );
+    // Status upstream yang bermakna dipertahankan (429 kuota, 503 padat);
+    // sisanya 502 bad gateway.
+    const status =
+      outcome.failure.kind === "quota"
+        ? 429
+        : outcome.failure.kind === "overloaded"
+          ? 503
+          : 502;
+    return NextResponse.json({ error: outcome.failure.message }, { status });
   }
 
   const parsed = outcome.parsed;

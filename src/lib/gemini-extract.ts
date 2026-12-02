@@ -26,8 +26,10 @@ export const GEMINI_API_BASE =
 export type GeminiFailureKind =
   /** 404 — model tidak ada; layak dicoba ke model berikutnya. */
   | "not_found"
-  /** 429 — kuota/key gratisan habis untuk hari ini. */
+  /** 429 — kuota/rate limit model ini habis untuk saat ini. */
   | "quota"
+  /** 503 — server Gemini sedang padat (high demand). */
+  | "overloaded"
   /** 400/403 — key tidak valid atau tidak punya izin. */
   | "key_rejected"
   /** Lokasi jaringan tidak didukung Gemini API. */
@@ -136,7 +138,13 @@ export function classifyGeminiStatus(
   if (status === 429) {
     return {
       kind: "quota",
-      message: `Kuota Gemini API habis (429): ${origin} — coba lagi nanti atau ganti key di menu Profil dan privasi.`,
+      message: `Rate limit Gemini API tercapai (429): ${origin} — coba lagi beberapa saat atau ganti key di menu Profil dan privasi.`,
+    };
+  }
+  if (status === 503) {
+    return {
+      kind: "overloaded",
+      message: `Server Gemini sedang padat (503): ${origin} — coba lagi beberapa saat lagi.`,
     };
   }
   if (status === 400 || status === 403) {
@@ -251,4 +259,24 @@ export function readGeminiCandidate(data: GeminiResponseBody): {
         .trim()
     : "";
   return { blockReason, finishReason, text };
+}
+
+/**
+ * Apakah kegagalan model ini layak dicoba ulang ke model cadangan berikutnya?
+ * Berlaku untuk 404 (model tidak tersedia), 503 (server padat / high demand),
+ * dan 429 (rate limit) — lonjakan trafik biasanya spesifik per model, jadi
+ * model cadangan sering kali masih sanggup melayani. Kegagalan lain (key
+ * ditolak, key ditolak karena lokasi, materi diblokir) bersifat permanen dan
+ * langsung dilaporkan.
+ */
+export function shouldSwitchModel(kind: GeminiFailureKind): boolean {
+  return kind === "not_found" || kind === "overloaded" || kind === "quota";
+}
+
+/** Jeda sebelum mencoba model cadangan agar server yang padat sempat mereda. */
+export const MODEL_SWITCH_DELAY_MS = 1500;
+
+/** Jeda sederhana berbasis Promise. */
+export function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }

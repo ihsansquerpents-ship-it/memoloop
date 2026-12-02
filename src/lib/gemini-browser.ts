@@ -11,7 +11,9 @@
  * 1. `fileToBase64` — baca File (JPG/PNG/PDF) memakai FileReader.
  * 2. `extractCardsInBrowser` — POST ke
  *    https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=…
- *    dengan fallback otomatis ke `gemini-3.5-flash-lite` bila model utama 404.
+ *    dengan fallback otomatis ke `gemini-3.5-flash-lite` bila model utama
+ *    404 (tidak tersedia), 503 (server padat), atau 429 (rate limit) —
+ *    lengkap dengan jeda ~1,5 detik dan keterangan loading pindah model.
  * 3. Payload berisi `inlineData` (mimeType + base64) plus prompt yang
  *    memaksa balasan JSON murni: extractedText, lowConfidenceTerms,
  *    proposedCards.
@@ -28,11 +30,15 @@ import {
   GEMINI_API_BASE,
   GEMINI_MODELS,
   GEMINI_RESPONSE_SCHEMA,
+  MODEL_SWITCH_DELAY_MS,
   parseGeminiJson,
   readGeminiCandidate,
   sanitizeGeminiCards,
   sanitizeGeminiTerms,
+  shouldSwitchModel,
+  sleep,
   type GeminiFailure,
+  type GeminiFailureKind,
   type GeminiParsed,
 } from "./gemini-extract";
 
@@ -179,20 +185,41 @@ async function callGeminiModelInBrowser(
 }
 
 /**
- * Jalankan rantai model di browser: model utama dulu; hanya kegagalan 404
- * (model tidak tersedia) yang memicu percobaan ke model cadangan. Kegagalan
- * lain langsung dilaporkan apa adanya dengan pesan ringkas.
+ * Jalankan rantai model di browser: model utama dulu; kegagalan 404 (model
+ * tidak tersedia), 503 (server padat), atau 429 (rate limit) memicu jeda
+ * singkat lalu percobaan otomatis ke model cadangan — konversi tetap
+ * selesai dalam satu klik. Kegagalan lain langsung dilaporkan apa adanya
+ * dengan pesan ringkas.
+ *
+ * `onSwitching` dipanggil tepat sebelum mencoba model cadangan supaya UI
+ * bisa menampilkan keterangan loading "Model utama sedang padat, beralih
+ * ke model cadangan...".
  */
 export async function extractCardsInBrowser(
   apiKey: string,
   mimeType: string,
   base64Data: string,
   courseName: string,
-  topic: string
+  topic: string,
+  onSwitching?: (notice: string) => void
 ): Promise<ExtractCardsResponse> {
   let lastFailureMessage: string | null = null;
+  let lastFailureKind: GeminiFailureKind | null = null;
 
-  for (const model of GEMINI_MODELS) {
+  for (let index = 0; index < GEMINI_MODELS.length; index += 1) {
+    const model = GEMINI_MODELS[index];
+
+    if (index > 0) {
+      // Kabari UI bahwa sedang beralih model, lalu beri jeda singkat agar
+      // server yang padat sempat mereda sebelum model cadangan dicoba.
+      onSwitching?.(
+        lastFailureKind === "not_found"
+          ? "Model utama tidak tersedia, beralih ke model cadangan..."
+          : "Model utama sedang padat, beralih ke model cadangan..."
+      );
+      await sleep(MODEL_SWITCH_DELAY_MS);
+    }
+
     const outcome = await callGeminiModelInBrowser(
       model,
       apiKey,
@@ -230,7 +257,8 @@ export async function extractCardsInBrowser(
     }
 
     lastFailureMessage = outcome.failure.message;
-    if (outcome.failure.kind !== "not_found") {
+    lastFailureKind = outcome.failure.kind;
+    if (!shouldSwitchModel(outcome.failure.kind)) {
       throw new Error(outcome.failure.message);
     }
   }
