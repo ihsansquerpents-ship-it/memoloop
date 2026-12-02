@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ArrowRight } from "lucide-react";
 
 import { PerCoursePanel } from "@/components/memoloop/home/per-course-panel";
 import { RecommendationPanel } from "@/components/memoloop/home/recommendation-panel";
+import { ReminderBanner } from "@/components/memoloop/home/reminder-banner";
 import { RetentionPanel } from "@/components/memoloop/home/retention-panel";
 import { PrivacyStrip } from "@/components/memoloop/privacy-strip";
 import { SummaryCards } from "@/components/memoloop/home/summary-cards";
@@ -13,19 +14,34 @@ import { useToast } from "@/hooks/use-toast";
 import { formatIndoFullDate, todayISO } from "@/lib/dates";
 import { buildDailyRecommendations } from "@/lib/recommendations";
 import {
+  buildDueQueue,
   computeCourseStats,
   computeReviewedToday,
   computeRetention,
 } from "@/lib/stats";
 import { useMemoLoopStore } from "@/lib/store";
-import type { RecommendationStatus, TabKey } from "@/lib/types";
+import type {
+  Recommendation,
+  RecommendationStatus,
+  TabKey,
+} from "@/lib/types";
+
+/** "19:30" -> menit sejak tengah malam. */
+function timeToMinutes(time: string): number {
+  const [hours, minutes] = time.split(":").map(Number);
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return 0;
+  return hours * 60 + minutes;
+}
 
 export function HomeScreen({
   onNavigate,
   onOpenPrivacy,
+  onStartSession,
 }: {
   onNavigate: (tab: TabKey) => void;
   onOpenPrivacy: () => void;
+  /** Buka Sesi tinjau terfilter dengan kartu (dan label sumber) tertentu. */
+  onStartSession: (cardIds: string[], label: string) => void;
 }) {
   const profile = useMemoLoopStore((s) => s.profile);
   const courses = useMemoLoopStore((s) => s.courses);
@@ -40,6 +56,20 @@ export function HomeScreen({
 
   const today = todayISO();
 
+  /** Menit sejak tengah malam saat ini — diperbarui tiap 30 detik. */
+  const [nowMinutes, setNowMinutes] = useState<number | null>(null);
+  const [reminderDismissed, setReminderDismissed] = useState(false);
+
+  useEffect(() => {
+    const tick = () => {
+      const now = new Date();
+      setNowMinutes(now.getHours() * 60 + now.getMinutes());
+    };
+    tick();
+    const timer = window.setInterval(tick, 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const dueCards = useMemo(
     () => cards.filter((card) => card.nextReviewDate <= today),
     [cards, today]
@@ -47,6 +77,10 @@ export function HomeScreen({
   const overdueCards = useMemo(
     () => cards.filter((card) => card.nextReviewDate < today),
     [cards, today]
+  );
+  const dueQueueIds = useMemo(
+    () => buildDueQueue(courses, cards, today).map((item) => item.card.id),
+    [courses, cards, today]
   );
 
   const nearestExam = useMemo(() => {
@@ -82,6 +116,39 @@ export function HomeScreen({
   const decisions =
     recommendationState.date === today ? recommendationState.decisions : {};
 
+  const showReminderBanner =
+    profile.reminderActive &&
+    !reminderDismissed &&
+    nowMinutes !== null &&
+    nowMinutes > timeToMinutes(profile.reminderTime) &&
+    dueCards.length > 0;
+
+  /** Tombol "Mulai tinjau hari ini" / "Mulai sekarang": seluruh kartu
+   *  jatuh tempo hari ini, terurut paling mendesak. */
+  const startAllDueSession = () => {
+    if (dueQueueIds.length === 0) return;
+    onStartSession(dueQueueIds, "kartu jatuh tempo hari ini");
+  };
+
+  /** Terima / Ubah lalu mulai: catat keputusan + buka sesi terfilter topik. */
+  const handleStartRecommendation = (
+    rec: Recommendation,
+    cardCount: number,
+    status: RecommendationStatus
+  ) => {
+    const clamped = Math.max(1, Math.min(cardCount, rec.cardIds.length));
+    setRecommendationDecision(rec.id, { status, cardCount: clamped });
+
+    const ids = rec.cardIds.slice(0, clamped);
+    if (ids.length === 0) return;
+
+    onStartSession(ids, `${rec.courseName} · ${rec.topic}`);
+    toast({
+      title: status === "accepted" ? "Rekomendasi diterima" : "Rekomendasi diubah",
+      description: `${ids.length} kartu ${rec.topic} dimuat ke Sesi tinjau. Selamat belajar!`,
+    });
+  };
+
   const handleDecide = (
     id: string,
     status: RecommendationStatus,
@@ -92,20 +159,15 @@ export function HomeScreen({
     const rec = recommendations.find((r) => r.id === id);
     const label = rec ? `${rec.courseName} · ${rec.topic}` : "topik ini";
 
-    if (status === "accepted") {
-      toast({
-        title: "Rekomendasi diterima",
-        description: `${label} masuk ke rencana belajarmu hari ini.`,
-      });
-    } else if (status === "modified") {
-      toast({
-        title: "Rekomendasi diubah",
-        description: `${label} dijadwalkan ${cardCount} kartu sesuai pilihanmu.`,
-      });
-    } else if (status === "rejected") {
+    if (status === "rejected") {
       toast({
         title: "Rekomendasi ditolak",
-        description: "Tidak apa-apa — kamu yang memegang kendali belajarmu.",
+        description: `${label} disembunyikan hari ini — topik prioritas berikutnya naik menggantikannya.`,
+      });
+    } else if (status === "pending") {
+      toast({
+        title: "Keputusan dibatalkan",
+        description: `${label} kembali menjadi saran menunggu keputusanmu.`,
       });
     }
   };
@@ -134,13 +196,23 @@ export function HomeScreen({
         <Button
           type="button"
           size="lg"
-          onClick={() => onNavigate("tinjau")}
+          onClick={startAllDueSession}
+          disabled={dueCards.length === 0}
           className="h-11 rounded-lg px-5"
         >
           Mulai tinjau hari ini
           <ArrowRight className="size-4" aria-hidden="true" />
         </Button>
       </header>
+
+      {showReminderBanner && (
+        <ReminderBanner
+          dueCount={dueCards.length}
+          reminderTime={profile.reminderTime}
+          onStart={startAllDueSession}
+          onDismiss={() => setReminderDismissed(true)}
+        />
+      )}
 
       <SummaryCards
         dueCount={dueCards.length}
@@ -155,6 +227,7 @@ export function HomeScreen({
           recommendations={recommendations}
           decisions={decisions}
           onDecide={handleDecide}
+          onStart={handleStartRecommendation}
           reminderActive={profile.reminderActive}
           reminderTime={profile.reminderTime}
           onToggleReminder={handleToggleReminder}

@@ -10,7 +10,7 @@ import { HomeScreen } from "@/components/memoloop/screens/home-screen";
 import { ReviewScreen } from "@/components/memoloop/screens/review-screen";
 import { UploadScreen } from "@/components/memoloop/screens/upload-screen";
 import { useMemoLoopStore } from "@/lib/store";
-import type { TabKey } from "@/lib/types";
+import type { SessionIntent, TabKey } from "@/lib/types";
 
 function Splash() {
   return (
@@ -34,6 +34,8 @@ function Splash() {
 export default function Page() {
   const [tab, setTab] = useState<TabKey>("beranda");
   const [privacyOpen, setPrivacyOpen] = useState(false);
+  /** Sesi terfilter yang menunggu dibuka di tab Tinjau (dari Beranda). */
+  const [sessionIntent, setSessionIntent] = useState<SessionIntent | null>(null);
   // Gerbang hidrasi: snapshot server "false", snapshot klien "true" —
   // konten hanya dirender setelah hidrasi client selesai agar tidak ada
   // ketidakcocokan data localStorage.
@@ -54,6 +56,20 @@ export default function Page() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, [tab]);
 
+  /** Ganti tab; niat sesi yang belum terpakai dibuang bila meninggalkan Tinjau. */
+  const switchTab = (next: TabKey) => {
+    if (next !== "tinjau") setSessionIntent(null);
+    setTab(next);
+  };
+
+  /** Terima rekomendasi / mulai tinjau dari Beranda: simpan daftar kartu
+   *  lalu buka tab Tinjau — sesi dimulai otomatis di sana. */
+  const startSession = (cardIds: string[], label: string) => {
+    if (cardIds.length === 0) return;
+    setSessionIntent({ cardIds, label });
+    setTab("tinjau");
+  };
+
   if (!mounted || !hasHydrated) {
     return <Splash />;
   }
@@ -62,7 +78,7 @@ export default function Page() {
     <div className="flex min-h-screen flex-col bg-canvas text-ink">
       <Navbar
         activeTab={tab}
-        onTabChange={setTab}
+        onTabChange={switchTab}
         onOpenPrivacy={() => setPrivacyOpen(true)}
       />
 
@@ -78,12 +94,19 @@ export default function Page() {
             >
               {tab === "beranda" && (
                 <HomeScreen
-                  onNavigate={setTab}
+                  onNavigate={switchTab}
                   onOpenPrivacy={() => setPrivacyOpen(true)}
+                  onStartSession={startSession}
                 />
               )}
-              {tab === "unggah" && <UploadScreen onNavigate={setTab} />}
-              {tab === "tinjau" && <ReviewScreen onNavigate={setTab} />}
+              {tab === "unggah" && <UploadScreen onNavigate={switchTab} />}
+              {tab === "tinjau" && (
+                <ReviewScreen
+                  onNavigate={switchTab}
+                  intent={sessionIntent}
+                  onConsumeIntent={() => setSessionIntent(null)}
+                />
+              )}
             </motion.div>
           </AnimatePresence>
         </div>

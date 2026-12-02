@@ -19,13 +19,28 @@ const RETENTION_TARGET = 80;
 
 /**
  * Indikator keberhasilan MemoLoop: retensi materi minimal 80%.
- * Dihitung dari log tinjauan dengan interval sebelum >= 14 hari.
+ * Dihitung dari log tinjauan pada kartu yang sudah mencapai interval
+ * pengulangan >= 14 hari, atau kartu yang telah ditinjau ulang minimal
+ * 3 kali — lalu diambil rasio penilaian Baik/Mudah.
  */
 export function computeRetention(logs: ReviewLog[]): RetentionStats {
-  const relevant = logs.filter((log) => log.intervalBefore >= 14);
+  if (logs.length === 0) {
+    return { percent: null, correct: 0, total: 0 };
+  }
+
+  const reviewCounts = new Map<string, number>();
+  for (const log of logs) {
+    reviewCounts.set(log.cardId, (reviewCounts.get(log.cardId) ?? 0) + 1);
+  }
+
+  const relevant = logs.filter(
+    (log) =>
+      log.intervalBefore >= 14 || (reviewCounts.get(log.cardId) ?? 0) >= 3
+  );
   if (relevant.length === 0) {
     return { percent: null, correct: 0, total: 0 };
   }
+
   const correct = relevant.filter((log) => isCorrectRating(log.rating)).length;
   return {
     percent: Math.round((correct / relevant.length) * 100),

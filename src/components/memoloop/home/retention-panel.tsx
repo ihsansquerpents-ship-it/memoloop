@@ -1,6 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
+import { Check, TrendingUp } from "lucide-react";
 
 import { Card } from "@/components/ui/card";
 import { getRetentionTarget, type RetentionStats } from "@/lib/stats";
@@ -10,13 +11,14 @@ export function RetentionPanel({ retention }: { retention: RetentionStats }) {
   const target = getRetentionTarget();
   const percent = retention.percent;
   const meetsTarget = percent !== null && percent >= target;
+  const needed = percent === null ? null : Math.max(0, target - percent);
 
   return (
     <Card className="gap-0 rounded-xl border-line p-5 shadow-xs sm:p-6">
       <p className="text-[11px] font-semibold tracking-[0.14em] text-ink-soft">
         INDIKATOR KEBERHASILAN — RETENSI MATERI
       </p>
-      <div className="mt-3 flex items-baseline gap-2">
+      <div className="mt-3 flex flex-wrap items-baseline gap-2">
         {percent === null ? (
           <span className="text-5xl font-bold tracking-tight text-ink">—</span>
         ) : (
@@ -29,17 +31,27 @@ export function RetentionPanel({ retention }: { retention: RetentionStats }) {
             {percent}%
           </motion.span>
         )}
-        <span className="text-sm font-medium text-ink-soft">
-          {percent === null
-            ? "Belum ada data"
-            : meetsTarget
-              ? "Melewati target"
-              : "Di bawah target"}
-        </span>
+        {percent === null ? (
+          <span className="text-sm font-medium text-ink-soft">
+            Belum ada data
+          </span>
+        ) : meetsTarget ? (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white">
+            <Check className="size-3" aria-hidden="true" />
+            Target tercapai (&ge; {target}%)
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-shell px-2.5 py-1 text-[11px] font-semibold text-ink">
+            <TrendingUp className="size-3" aria-hidden="true" />
+            Butuh {needed}% lagi menuju {target}%
+          </span>
+        )}
       </div>
       <p className="mt-2 text-sm leading-relaxed text-ink-soft">
-        Persentase kartu yang dijawab benar saat ditinjau ulang setelah 14
-        hari.
+        Persentase kartu yang dijawab <span className="font-medium">Baik</span>{" "}
+        atau <span className="font-medium">Mudah</span> saat ditinjau ulang
+        pada kartu yang sudah mencapai interval 14 hari atau telah ditinjau
+        ulang minimal 3 kali.
       </p>
 
       <div className="relative mt-5">
@@ -52,7 +64,10 @@ export function RetentionPanel({ retention }: { retention: RetentionStats }) {
           aria-label="Retensi materi, target 80 persen"
         >
           <div
-            className="h-full rounded-full bg-ink transition-[width] duration-700 ease-out"
+            className={cn(
+              "h-full rounded-full transition-[width] duration-700 ease-out",
+              meetsTarget ? "bg-emerald-600" : "bg-ink"
+            )}
             style={{ width: `${percent ?? 0}%` }}
           />
         </div>
@@ -66,29 +81,31 @@ export function RetentionPanel({ retention }: { retention: RetentionStats }) {
           style={{ left: "80%" }}
           aria-hidden="true"
         >
-          80%
+          {target}%
         </span>
       </div>
 
-      <div className="mt-3 flex items-center justify-between text-xs text-ink-soft">
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-ink-soft">
         <span>Target: minimal {target}%</span>
         <span>
           {retention.total === 0
-            ? "Belum ada tinjauan pada interval 14 hari."
+            ? "Belum ada tinjauan yang memenuhi kriteria retensi."
             : `${retention.correct} dari ${retention.total} tinjauan benar`}
         </span>
       </div>
       <p
         className={cn(
           "mt-2 text-xs leading-relaxed",
-          meetsTarget ? "text-ink" : "text-ink-soft"
+          percent !== null && meetsTarget
+            ? "text-emerald-700"
+            : "text-ink-soft"
         )}
       >
         {percent === null
           ? "Selesaikan sesi tinjau agar retensi mulai terukur."
           : meetsTarget
-            ? "Retensimu stabil di atas target. Pertahankan ritme tinjau ini."
-            : "Masih di bawah target 80% — prioritaskan kartu yang sering salah."}
+            ? `Target tercapai (≥ ${target}%) — retensimu stabil di atas garis target. Pertahankan ritme tinjau ini.`
+            : `Masih ${needed}% lagi untuk mencapai garis target hitam ${target}% — prioritaskan kartu yang sering kamu jawab "Lagi".`}
       </p>
     </Card>
   );

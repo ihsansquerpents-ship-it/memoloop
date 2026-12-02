@@ -1,8 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { AlertTriangle, ListChecks, LogOut, Play } from "lucide-react";
+import { AlertTriangle, ListChecks, LogOut, Play, Sparkles } from "lucide-react";
 
 import { ActiveCardSession } from "@/components/memoloop/review/active-card-session";
 import { SessionSummary } from "@/components/memoloop/review/session-summary";
@@ -17,14 +17,19 @@ import {
 } from "@/lib/review-session";
 import { buildDueQueue } from "@/lib/stats";
 import { useMemoLoopStore } from "@/lib/store";
-import type { Flashcard, TabKey } from "@/lib/types";
+import type { Flashcard, SessionIntent, TabKey } from "@/lib/types";
 
 type SessionPhase = "pratinjau" | "berlangsung" | "selesai";
 
 export function ReviewScreen({
   onNavigate,
+  intent,
+  onConsumeIntent,
 }: {
   onNavigate: (tab: TabKey) => void;
+  /** Sesi terfilter dari rekomendasi AI 3 / tombol Beranda — otomatis dimulai. */
+  intent?: SessionIntent | null;
+  onConsumeIntent?: () => void;
 }) {
   const { toast } = useToast();
   const courses = useMemoLoopStore((s) => s.courses);
@@ -36,6 +41,8 @@ export function ReviewScreen({
   const [sessionIds, setSessionIds] = useState<string[]>([]);
   const [sessionIndex, setSessionIndex] = useState(0);
   const [results, setResults] = useState<SessionReviewResult[]>([]);
+  /** Label sumber sesi (rekomendasi AI 3 / kartu jatuh tempo). */
+  const [sessionLabel, setSessionLabel] = useState<string | null>(null);
 
   const today = todayISO();
   const queue = useMemo(
@@ -69,12 +76,44 @@ export function ReviewScreen({
     setSessionIds(ids);
     setSessionIndex(0);
     setResults([]);
+    setSessionLabel(null);
     setPhase("berlangsung");
     toast({
       title: "Sesi dimulai",
       description: `${ids.length} kartu menunggu. Selamat belajar!`,
     });
   };
+
+  /** Sesi terfilter dari rekomendasi AI 3 / tombol Beranda: mulai otomatis
+   *  dengan kartu (dan urutan) yang dikirim tab sebelumnya. */
+  useEffect(() => {
+    if (!intent) return;
+    onConsumeIntent?.();
+
+    const allCards = useMemoLoopStore.getState().cards;
+    const available = intent.cardIds.filter((id) =>
+      allCards.some((card) => card.id === id)
+    );
+
+    if (available.length === 0) {
+      toast({
+        title: "Kartu tidak tersedia",
+        description:
+          "Kartu rekomendasi ini sudah tidak ada. Buka antrean tinjau untuk memilih kartu lain.",
+      });
+      return;
+    }
+
+    setSessionIds(available);
+    setSessionIndex(0);
+    setResults([]);
+    setSessionLabel(intent.label);
+    setPhase("berlangsung");
+    toast({
+      title: "Sesi rekomendasi dimulai",
+      description: `${available.length} kartu dari ${intent.label}.`,
+    });
+  }, [intent, onConsumeIntent, toast]);
 
   const handleRated = (result: SessionReviewResult) => {
     setResults((prev) => [...prev, result]);
@@ -91,6 +130,7 @@ export function ReviewScreen({
     setSessionIds([]);
     setSessionIndex(0);
     setResults([]);
+    setSessionLabel(null);
     toast({
       title: "Sesi diakhiri",
       description:
@@ -149,6 +189,12 @@ export function ReviewScreen({
             <p className="font-semibold text-ink">
               Kartu {currentNumber} dari {total}
             </p>
+            {sessionLabel && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-ai3/30 bg-ai3-soft px-2.5 py-0.5 text-[11px] font-medium text-ai3">
+                <Sparkles className="size-3" aria-hidden="true" />
+                Sesi rekomendasi AI 3 · {sessionLabel}
+              </span>
+            )}
             <p className="text-ink-soft">
               Sisa waktu belajar hari ini: {remainingMinutes} menit
             </p>

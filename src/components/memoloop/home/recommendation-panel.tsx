@@ -2,13 +2,14 @@
 
 import { useState } from "react";
 import { motion } from "framer-motion";
-import { BellRing, Check, Info, Minus, Plus, X } from "lucide-react";
+import { BellRing, Check, Info, Minus, Play, Plus, X } from "lucide-react";
 
 import { AIBadge } from "@/components/memoloop/ai-badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { formatReminderTime } from "@/lib/dates";
+import { RECOMMENDATION_DISPLAY_LIMIT } from "@/lib/recommendations";
 import type {
   Recommendation,
   RecommendationDecision,
@@ -19,7 +20,14 @@ import { cn } from "@/lib/utils";
 interface RecommendationPanelProps {
   recommendations: Recommendation[];
   decisions: Record<string, RecommendationDecision>;
+  /** Keputusan tanpa memulai sesi (tolak / batalkan). */
   onDecide: (id: string, status: RecommendationStatus, cardCount: number) => void;
+  /** Catat keputusan lalu buka Sesi tinjau terfilter untuk kartu topik ini. */
+  onStart: (
+    rec: Recommendation,
+    cardCount: number,
+    status: RecommendationStatus
+  ) => void;
   reminderActive: boolean;
   reminderTime: string;
   onToggleReminder: (active: boolean) => void;
@@ -29,6 +37,7 @@ export function RecommendationPanel({
   recommendations,
   decisions,
   onDecide,
+  onStart,
   reminderActive,
   reminderTime,
   onToggleReminder,
@@ -36,19 +45,15 @@ export function RecommendationPanel({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editCount, setEditCount] = useState(1);
 
-  const visible = recommendations.filter(
+  const notRejected = recommendations.filter(
     (rec) => (decisions[rec.id]?.status ?? "pending") !== "rejected"
   );
-  const rejectedCount = recommendations.length - visible.length;
+  const visible = notRejected.slice(0, RECOMMENDATION_DISPLAY_LIMIT);
+  const rejectedCount = recommendations.length - notRejected.length;
 
   const startEditing = (rec: Recommendation) => {
     setEditingId(rec.id);
     setEditCount(decisions[rec.id]?.cardCount ?? rec.cardIds.length);
-  };
-
-  const saveEditing = (rec: Recommendation) => {
-    onDecide(rec.id, "modified", Math.max(1, Math.min(editCount, rec.cardIds.length)));
-    setEditingId(null);
   };
 
   return (
@@ -60,8 +65,8 @@ export function RecommendationPanel({
         Rekomendasi hari ini
       </h2>
       <p className="mt-1 text-sm leading-relaxed text-ink-soft">
-        Disusun dari pola belajarmu, kartu yang sering salah, dan jarak ke
-        jadwal ujian.
+        Disusun dari kartu jatuh tempo, frekuensi jawaban salah, topik baru,
+        dan jarak ke jadwal ujianmu.
       </p>
 
       <div className="mt-4 space-y-3">
@@ -123,7 +128,7 @@ export function RecommendationPanel({
                   {status === "accepted" && (
                     <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-ink px-2.5 py-1 text-[11px] font-semibold text-white">
                       <Check className="size-3" aria-hidden="true" />
-                      Masuk rencana hari ini
+                      Diterima · {cardCount} kartu masuk rencana
                     </p>
                   )}
                   {status === "modified" && (
@@ -137,7 +142,7 @@ export function RecommendationPanel({
                     <div className="mt-3 rounded-lg border border-line bg-card p-3">
                       <p className="text-xs text-ink-soft">
                         Atur jumlah kartu untuk topik ini (maksimal{" "}
-                        {rec.cardIds.length} kartu tersedia).
+                        {rec.cardIds.length} kartu tersedia), lalu mulai sesinya.
                       </p>
                       <div className="mt-2 flex items-center gap-2">
                         <Button
@@ -162,26 +167,37 @@ export function RecommendationPanel({
                           className="size-11 border-line sm:size-9"
                           aria-label="Tambah jumlah kartu"
                           onClick={() =>
-                            setEditCount((n) => Math.min(rec.cardIds.length, n + 1))
+                            setEditCount((n) =>
+                              Math.min(rec.cardIds.length, n + 1)
+                            )
                           }
                         >
                           <Plus className="size-4" />
                         </Button>
                       </div>
-                      <div className="mt-3 flex gap-2">
+                      <div className="mt-3 flex flex-wrap gap-2">
                         <Button
                           type="button"
                           size="sm"
-                          className="h-9"
-                          onClick={() => saveEditing(rec)}
+                          className="h-11 sm:h-9"
+                          onClick={() => {
+                            const clamped = Math.max(
+                              1,
+                              Math.min(editCount, rec.cardIds.length)
+                            );
+                            setEditCount(clamped);
+                            onStart(rec, clamped, "modified");
+                            setEditingId(null);
+                          }}
                         >
-                          Simpan perubahan
+                          <Play className="size-3.5" aria-hidden="true" />
+                          Mulai {editCount} kartu
                         </Button>
                         <Button
                           type="button"
                           variant="ghost"
                           size="sm"
-                          className="h-9 text-ink-soft hover:text-ink"
+                          className="h-11 text-ink-soft hover:text-ink sm:h-9"
                           onClick={() => setEditingId(null)}
                         >
                           Batal
@@ -196,7 +212,7 @@ export function RecommendationPanel({
                             type="button"
                             size="sm"
                             className="h-11 sm:h-9"
-                            onClick={() => onDecide(rec.id, "accepted", cardCount)}
+                            onClick={() => onStart(rec, cardCount, "accepted")}
                           >
                             <Check className="size-3.5" aria-hidden="true" />
                             Terima
@@ -254,8 +270,9 @@ export function RecommendationPanel({
 
       {rejectedCount > 0 && (
         <p className="mt-3 text-xs text-ink-soft">
-          {rejectedCount} saran kamu tolak hari ini — tidak apa-apa, kamu yang
-          memegang kendali.
+          {rejectedCount} saran kamu tolak hari ini — topik prioritas
+          berikutnya otomatis naik menggantikannya. Kamu yang memegang
+          kendali.
         </p>
       )}
 
@@ -272,10 +289,13 @@ export function RecommendationPanel({
             htmlFor="reminder-active"
             className="cursor-pointer py-2 text-sm font-medium text-ink"
           >
-            Pengingat belajar · Aktif
+            Pengingat belajar · {reminderActive ? "Aktif" : "Nonaktif"}
           </label>
           <BellRing
-            className="ml-auto size-4 text-ink-soft"
+            className={cn(
+              "ml-auto size-4",
+              reminderActive ? "text-ai2" : "text-ink-soft"
+            )}
             aria-hidden="true"
           />
         </div>

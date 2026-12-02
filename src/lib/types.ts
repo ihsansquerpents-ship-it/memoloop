@@ -75,3 +75,15 @@ export interface Recommendation {
   dueCount: number;
   daysToExam: number | null;
 }
+
+/**
+ * Niat sesi tinjau terfilter — dibuat tombol "Terima"/"Ubah" pada rekomendasi
+ * AI 3 atau tombol "Mulai tinjau hari ini" di Beranda. State layar antar-tab,
+ * tidak dipersist ke localStorage.
+ */
+export interface SessionIntent {
+  /** Kartu yang akan dimuat ke sesi, sudah terurut prioritas. */
+  cardIds: string[];
+  /** Label sumber sesi, mis. "Sistem Operasi · Deadlock". */
+  label: string;
+}
