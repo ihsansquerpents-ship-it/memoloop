@@ -32,6 +32,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { todayISO } from "@/lib/dates";
 import { type ExtractCardsResponse, type ProposedCardRow } from "@/lib/extraction";
+import { extractCardsInBrowser, fileToBase64 } from "@/lib/gemini-browser";
 import { readGeminiKey } from "@/lib/gemini-key";
 import { useMemoLoopStore } from "@/lib/store";
 import { findBestMatch } from "@/lib/text-similarity";
@@ -185,6 +186,36 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
     [courses]
   );
 
+  const applyResult = useCallback(
+    (data: ExtractCardsResponse) => {
+      setResult(data);
+      setTextValue(data.extractedText);
+      setTextDraft(data.extractedText);
+      setEditingText(false);
+      setTextAccepted(false);
+      setRows(
+        data.proposedCards.map((card) => ({
+          localId: nextRowId(),
+          question: card.question,
+          answer: card.answer,
+          needsCheck: card.needsCheck,
+          checked: true,
+          editing: false,
+          draftQuestion: card.question,
+          draftAnswer: card.answer,
+          mergeIntoId: null,
+          match: findBestMatch(card.question, cards, courses),
+        }))
+      );
+      window.setTimeout(
+        () =>
+          resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
+        200
+      );
+    },
+    [cards, courses]
+  );
+
   const handleConvert = useCallback(async () => {
     if (converting) return;
     if (!file) {
@@ -214,22 +245,38 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
     setError(null);
     setConverting(true);
     try {
+      const userGeminiKey = readGeminiKey();
+      if (userGeminiKey) {
+        // Jalur langsung dari browser (AI 1): file diubah base64 dengan
+        // FileReader lalu POST ke Google Gemini memakai IP pengguna —
+        // tanpa melewati /api/extract-cards. Dengan begitu error lokasi
+        // jaringan server ("User location is not supported") tidak pernah
+        // muncul dan key tidak pernah dikirim ke server MemoLoop.
+        const mimeType = file.type.startsWith("image/")
+          ? file.type || "image/jpeg"
+          : "application/pdf";
+        const { data: base64Data } = await fileToBase64(file, mimeType);
+        const direct = await extractCardsInBrowser(
+          userGeminiKey,
+          mimeType,
+          base64Data,
+          courseName,
+          topic.trim()
+        );
+        applyResult(direct);
+        return;
+      }
+
+      // Tanpa key lokal: jalur server (mode simulasi bila server tidak
+      // memasang GEMINI_API_KEY) agar alur tetap bisa dicoba tanpa key.
       const formData = new FormData();
       formData.append("file", file);
       formData.append("courseName", courseName);
       formData.append("topic", topic.trim());
 
-      // Gemini API Key milik pengguna (dari menu Profil dan privasi)
-      // dikirim sebagai header khusus; server memakainya bila valid,
-      // dan jatuh kembali ke process.env.GEMINI_API_KEY bila kosong.
-      const headers: Record<string, string> = {};
-      const userGeminiKey = readGeminiKey();
-      if (userGeminiKey) headers["x-gemini-api-key"] = userGeminiKey;
-
       const response = await fetch("/api/extract-cards", {
         method: "POST",
         body: formData,
-        headers,
       });
       const data = (await response.json()) as ExtractCardsResponse & {
         error?: string;
@@ -240,37 +287,17 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
         );
         return;
       }
-
-      setResult(data);
-      setTextValue(data.extractedText);
-      setTextDraft(data.extractedText);
-      setEditingText(false);
-      setTextAccepted(false);
-      setRows(
-        data.proposedCards.map((card) => ({
-          localId: nextRowId(),
-          question: card.question,
-          answer: card.answer,
-          needsCheck: card.needsCheck,
-          checked: true,
-          editing: false,
-          draftQuestion: card.question,
-          draftAnswer: card.answer,
-          mergeIntoId: null,
-          match: findBestMatch(card.question, cards, courses),
-        }))
+      applyResult(data);
+    } catch (convertError) {
+      setError(
+        convertError instanceof Error
+          ? convertError.message
+          : "Konversi gagal. Coba lagi."
       );
-      window.setTimeout(
-        () =>
-          resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
-        200
-      );
-    } catch {
-      setError("Koneksi ke server gagal. Coba lagi.");
     } finally {
       setConverting(false);
     }
-  }, [cards, converting, courseValue, courses, file, newCourseName, topic]);
+  }, [applyResult, converting, courseValue, courses, file, newCourseName, topic]);
 
   const scrollToCards = useCallback(() => {
     window.setTimeout(

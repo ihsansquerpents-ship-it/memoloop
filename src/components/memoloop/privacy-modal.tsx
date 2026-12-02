@@ -355,9 +355,10 @@ function PrivacyFormBody({
         </h3>
         <p className="text-xs leading-relaxed text-ink-soft">
           Key dipakai AI 1 untuk membaca foto/PDF materimu dengan Gemini
-          sungguhan. Key hanya tersimpan di perangkat ini dan dikirim ke
-          server MemoLoop hanya saat kamu menekan Konversi ke teks. Dapatkan
-          key gratis di Google AI Studio.
+          sungguhan. Key hanya tersimpan di perangkat ini; saat kamu menekan
+          Konversi ke teks, key dikirim langsung dari browsermu ke Google
+          Gemini — tidak pernah tersimpan atau melewati server MemoLoop.
+          Dapatkan key gratis di Google AI Studio.
         </p>
         <div className="flex flex-wrap items-stretch gap-2">
           <div className="relative min-w-0 flex-1 basis-full sm:basis-auto">
