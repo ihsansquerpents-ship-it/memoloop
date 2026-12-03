@@ -1,7 +1,8 @@
 /**
  * Fase 2 · Unggah — tipe bersama untuk konversi materi (AI 1) dan utilitas
- * penyorotan istilah berkeyakinan rendah. Dipakai oleh route API
- * (/api/extract-cards) dan layar Unggah, tanpa menyentuh struktur data inti.
+ * penyorotan istilah berkeyakinan rendah. Dipakai oleh layar Unggah; seluruh
+ * konversi berjalan lokal di browser (pdfjs-dist + tesseract.js), tanpa
+ * menyentuh struktur data inti.
  */
 
 /** Usulan pasangan tanya-jawab hasil ekstraksi AI 1. */
@@ -11,21 +12,25 @@ export interface ProposedCard {
   needsCheck: boolean;
 }
 
-/** Bentuk respons POST /api/extract-cards (mode Gemini maupun fallback). */
+/**
+ * Hasil konversi lokal (AI 1). Kartu usulan TIDAK lagi dihasilkan saat
+ * konversi — kartu disusun oleh generateCardsFromText setelah pengguna
+ * mengonfirmasi teksnya, sehingga `proposedCards` selalu kosong di sini
+ * (dipertahankan demi bentuk tipe yang kompatibel).
+ */
 export interface ExtractCardsResponse {
-  mode: "gemini" | "fallback";
+  mode: "local";
   note: string | null;
   /**
-   * Gaya tampilan catatan: "info" netral (fallback tanpa Gemini API Key —
-   * pengguna tinggal memasang key di menu Profil dan privasi) atau
-   * "warning" (mis. teks OCR terbaca tetapi Gemini gagal menyusun kartu).
-   * Tidak diisi = gaya warning demi kompatibilitas.
+   * Gaya tampilan catatan: "success" hijau tenang (diproses lokal di
+   * browser), "info" netral, atau "warning" (periksa hasil).
    */
-  noteKind?: "info" | "warning";
-  /** Nama model Gemini yang berhasil dipakai (mis. gemini-3.8-flash). */
-  modelUsed?: string;
+  noteKind?: "success" | "info" | "warning";
+  /** Asal teks: bacaan PDF, OCR PDF hasil pindai, atau OCR foto. */
+  source?: "pdf-text" | "pdf-ocr" | "image-ocr";
   extractedText: string;
   lowConfidenceTerms: string[];
+  /** Selalu kosong — kartu dibuat saat teks diterima pengguna. */
   proposedCards: ProposedCard[];
 }
 

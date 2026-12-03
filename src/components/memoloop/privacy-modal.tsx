@@ -5,16 +5,10 @@ import { signOut } from "next-auth/react";
 import {
   BellRing,
   BookOpen,
-  Check,
   Database,
-  Eye,
-  EyeOff,
-  Info,
-  KeyRound,
   Loader2,
   LogOut,
   RotateCcw,
-  Save,
   ShieldCheck,
   Trash2,
   UserRound,
@@ -51,14 +45,8 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useToast } from "@/hooks/use-toast";
-import {
-  readGeminiKey,
-  removeGeminiKey,
-  saveGeminiKey,
-} from "@/lib/gemini-key";
 import { useMemoLoopStore } from "@/lib/store";
 import type { Course } from "@/lib/types";
-import { cn } from "@/lib/utils";
 
 const TARGET_OPTIONS = [10, 15, 20, 25, 30, 40, 50];
 
@@ -116,13 +104,6 @@ function PrivacyFormBody({
   const [resetting, setResetting] = useState(false);
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
-
-  // Gemini API Key (AI 1) — tersimpan lokal di perangkat pengguna.
-  const [geminiKeyDraft, setGeminiKeyDraft] = useState("");
-  const [showGeminiKey, setShowGeminiKey] = useState(false);
-  const [geminiKeySaved, setGeminiKeySaved] = useState(() =>
-    Boolean(readGeminiKey())
-  );
 
   const cardCountOf = (courseId: string) =>
     cards.filter((card) => card.courseId === courseId).length;
@@ -205,47 +186,6 @@ function PrivacyFormBody({
     } finally {
       setLoggingOut(false);
     }
-  };
-
-  const handleSaveGeminiKey = () => {
-    const trimmed = geminiKeyDraft.trim();
-    if (!trimmed) {
-      toast({
-        title: "Key masih kosong",
-        description:
-          "Tempel dulu Gemini API Key kamu di kolom ini, lalu tekan Simpan Key.",
-        variant: "destructive",
-      });
-      return;
-    }
-    const ok = saveGeminiKey(trimmed);
-    if (!ok) {
-      toast({
-        title: "Gagal menyimpan key",
-        description:
-          "Browser memblokir penyimpanan lokal. Matikan mode privat lalu coba lagi.",
-        variant: "destructive",
-      });
-      return;
-    }
-    setGeminiKeySaved(true);
-    setGeminiKeyDraft("");
-    toast({
-      title: "Gemini API Key tersimpan",
-      description:
-        "AI 1 akan memakai key ini dari perangkat ini setiap kali kamu menekan Konversi ke teks di tab Unggah.",
-    });
-  };
-
-  const handleRemoveGeminiKey = () => {
-    removeGeminiKey();
-    setGeminiKeySaved(false);
-    setGeminiKeyDraft("");
-    toast({
-      title: "Key dihapus",
-      description:
-        "Konversi materi kembali memakai contoh realistis sampai kamu memasang key baru.",
-    });
   };
 
   return (
@@ -345,99 +285,6 @@ function PrivacyFormBody({
         </div>
       </section>
 
-      <section aria-labelledby="privasi-gemini" className="space-y-3">
-        <h3
-          id="privasi-gemini"
-          className="flex items-center gap-2 text-sm font-semibold text-ink"
-        >
-          <KeyRound className="size-4 text-ink-soft" aria-hidden="true" />
-          Gemini API Key
-        </h3>
-        <p className="text-xs leading-relaxed text-ink-soft">
-          Key dipakai AI 1 untuk membaca foto/PDF materimu dengan Gemini
-          sungguhan. Key hanya tersimpan di perangkat ini; saat kamu menekan
-          Konversi ke teks, key dikirim langsung dari browsermu ke Google
-          Gemini — tidak pernah tersimpan atau melewati server MemoLoop.
-          Dapatkan key gratis di Google AI Studio.
-        </p>
-        <div className="flex flex-wrap items-stretch gap-2">
-          <div className="relative min-w-0 flex-1 basis-full sm:basis-auto">
-            <Input
-              id="gemini-key"
-              type={showGeminiKey ? "text" : "password"}
-              value={geminiKeyDraft}
-              onChange={(event) => setGeminiKeyDraft(event.target.value)}
-              placeholder={
-                geminiKeySaved
-                  ? "Key tersimpan — ketik key baru untuk mengganti"
-                  : "mis. AIzaSy…"
-              }
-              autoComplete="off"
-              spellCheck={false}
-              maxLength={200}
-              aria-label="Gemini API Key"
-              className="h-10 border-line bg-card pr-11 font-mono text-sm"
-            />
-            <button
-              type="button"
-              onClick={() => setShowGeminiKey((value) => !value)}
-              aria-label={showGeminiKey ? "Sembunyikan key" : "Tampilkan key"}
-              aria-pressed={showGeminiKey}
-              className="absolute right-1.5 top-1/2 flex size-8 -translate-y-1/2 items-center justify-center rounded-lg text-ink-soft transition-colors hover:bg-shell hover:text-ink"
-            >
-              {showGeminiKey ? (
-                <EyeOff className="size-4" aria-hidden="true" />
-              ) : (
-                <Eye className="size-4" aria-hidden="true" />
-              )}
-            </button>
-          </div>
-          <Button
-            type="button"
-            onClick={handleSaveGeminiKey}
-            disabled={!geminiKeyDraft.trim()}
-            className="h-10 shrink-0"
-          >
-            <Save className="size-4" aria-hidden="true" />
-            Simpan Key
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={handleRemoveGeminiKey}
-            disabled={!geminiKeySaved}
-            className="h-10 shrink-0 border-line bg-card text-ink hover:bg-shell"
-          >
-            <Trash2 className="size-4" aria-hidden="true" />
-            Hapus Key
-          </Button>
-        </div>
-        <p
-          aria-live="polite"
-          className={cn(
-            "flex items-start gap-1.5 text-xs font-medium",
-            geminiKeySaved ? "text-emerald-700" : "text-ink-soft"
-          )}
-        >
-          {geminiKeySaved ? (
-            <>
-              <Check
-                className="mt-0.5 size-3.5 shrink-0"
-                aria-hidden="true"
-              />
-              Key tersimpan di perangkat ini — AI 1 memakai Gemini saat
-              konversi materi.
-            </>
-          ) : (
-            <>
-              <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-              Belum ada key tersimpan — konversi materi memakai contoh
-              realistis sampai key dipasang.
-            </>
-          )}
-        </p>
-      </section>
-
       <section aria-labelledby="privasi-matkul" className="space-y-3">
         <h3
           id="privasi-matkul"
@@ -510,6 +357,10 @@ function PrivacyFormBody({
           Data &amp; privasi
         </h3>
         <ul className="space-y-1.5 rounded-lg border border-line bg-canvas p-3 text-xs leading-relaxed text-ink-soft">
+          <li>
+            · Materi diproses langsung di browser — tidak dikirim ke API
+            eksternal mana pun.
+          </li>
           <li>
             · Catatan dan riwayat belajarmu tersimpan aman di akun saya,
             terisolasi dari mahasiswa lain.

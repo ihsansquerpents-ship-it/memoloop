@@ -10,6 +10,7 @@ import {
   Pencil,
   RotateCcw,
   ScanText,
+  ShieldCheck,
 } from "lucide-react";
 
 import { AIBadge } from "@/components/memoloop/ai-badge";
@@ -84,11 +85,11 @@ export function ConversionResultPanel({
               aria-hidden="true"
             />
             <p className="text-sm font-medium text-ink">
-              AI 1 sedang membaca materimu…
+              AI 1 sedang membaca materimu langsung di browser…
             </p>
             <p className="max-w-xs text-xs leading-relaxed text-ink-soft">
-              Teks bersih, istilah berkeyakinan rendah, dan usulan kartu
-              disiapkan otomatis.
+              Teks PDF dibaca pdf.js; foto dipindai tesseract.js. Materi
+              tidak dikirim ke mana pun.
             </p>
           </div>
         ) : (
@@ -107,12 +108,19 @@ export function ConversionResultPanel({
               role="status"
               className={cn(
                 "mt-3 flex items-start gap-2 rounded-lg border px-3 py-2.5 text-xs leading-relaxed",
-                result.noteKind === "info"
-                  ? "border-line bg-shell text-ink-soft"
-                  : "border-yellow-300 bg-yellow-50 text-yellow-900"
+                result.noteKind === "success"
+                  ? "border-emerald-200 bg-emerald-50 font-medium text-emerald-800"
+                  : result.noteKind === "info"
+                    ? "border-line bg-shell text-ink-soft"
+                    : "border-yellow-300 bg-yellow-50 text-yellow-900"
               )}
             >
-              {result.noteKind === "info" ? (
+              {result.noteKind === "success" ? (
+                <ShieldCheck
+                  className="mt-0.5 size-3.5 shrink-0"
+                  aria-hidden="true"
+                />
+              ) : result.noteKind === "info" ? (
                 <Info
                   className="mt-0.5 size-3.5 shrink-0 text-ink-soft"
                   aria-hidden="true"
@@ -199,7 +207,8 @@ export function ConversionResultPanel({
               className="inline-block size-3.5 shrink-0 rounded-sm border border-yellow-300 bg-yellow-200"
             />
             <p className="text-xs text-ink-soft">
-              Sorotan kuning = keyakinan AI rendah, periksa sebelum disimpan.
+              Sorotan kuning = istilah yang dibaca kurang meyakinkan, periksa
+              sebelum disimpan.
             </p>
           </div>
 

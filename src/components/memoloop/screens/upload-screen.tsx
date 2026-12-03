@@ -12,6 +12,7 @@ import {
   Loader2,
   Plus,
   ScanText,
+  ShieldCheck,
   X,
 } from "lucide-react";
 
@@ -31,10 +32,9 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { todayISO } from "@/lib/dates";
+import { generateCardsFromText } from "@/lib/card-generator";
 import { type ExtractCardsResponse, type ProposedCardRow } from "@/lib/extraction";
-import { extractCardsInBrowser, fileToBase64 } from "@/lib/gemini-browser";
-import { readGeminiKey } from "@/lib/gemini-key";
-import { type GeminiSwitchNotice } from "@/lib/gemini-extract";
+import { extractTextLocally } from "@/lib/local-extract";
 import { useMemoLoopStore } from "@/lib/store";
 import { findBestMatch } from "@/lib/text-similarity";
 import type { TabKey } from "@/lib/types";
@@ -110,11 +110,11 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
   const [converting, setConverting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /**
-   * Status peralihan model saat AI 1 mencoba ulang otomatis (server padat /
-   * rate limit / model tidak tersedia). `buttonLabel` tampil menggantikan
-   * teks tombol konversi; `detail` tampil di bawah tombol.
+   * Status progres sementara saat konversi berjalan lokal di browser
+   * (mis. "Memindai teks... 65%" / "Membaca teks PDF...") — tampil pada
+   * tombol konversi menggantikan teks "Mengonversi…".
    */
-  const [switchNotice, setSwitchNotice] = useState<GeminiSwitchNotice | null>(null);
+  const [scanStatus, setScanStatus] = useState<string | null>(null);
 
   const [result, setResult] = useState<ExtractCardsResponse | null>(null);
   const [textValue, setTextValue] = useState("");
@@ -178,7 +178,7 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
     setNewCourseName("");
     setExamDate("");
     setError(null);
-    setSwitchNotice(null);
+    setScanStatus(null);
   }, []);
 
   const handleCourseChange = useCallback(
@@ -201,27 +201,16 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
       setTextDraft(data.extractedText);
       setEditingText(false);
       setTextAccepted(false);
-      setRows(
-        data.proposedCards.map((card) => ({
-          localId: nextRowId(),
-          question: card.question,
-          answer: card.answer,
-          needsCheck: card.needsCheck,
-          checked: true,
-          editing: false,
-          draftQuestion: card.question,
-          draftAnswer: card.answer,
-          mergeIntoId: null,
-          match: findBestMatch(card.question, cards, courses),
-        }))
-      );
+      // Kartu usulan TIDAK dibuat di tahap ini — generateCardsFromText
+      // menyusun kartu dari teks yang dikonfirmasi pengguna di langkah 2.
+      setRows([]);
       window.setTimeout(
         () =>
           resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
         200
       );
     },
-    [cards, courses]
+    []
   );
 
   const handleConvert = useCallback(async () => {
@@ -251,55 +240,32 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
     }
 
     setError(null);
-    setSwitchNotice(null);
+    setScanStatus(null);
     setConverting(true);
     try {
-      const userGeminiKey = readGeminiKey();
-      if (userGeminiKey) {
-        // Jalur langsung dari browser (AI 1): file diubah base64 dengan
-        // FileReader lalu POST ke Google Gemini memakai IP pengguna —
-        // tanpa melewati /api/extract-cards. Dengan begitu error lokasi
-        // jaringan server ("User location is not supported") tidak pernah
-        // muncul dan key tidak pernah dikirim ke server MemoLoop.
-        // Bila model utama 503 (padat) / 429 (rate limit) / 404, konversi
-        // otomatis beralih ke model cadangan dalam satu klik yang sama.
-        const mimeType = file.type.startsWith("image/")
-          ? file.type || "image/jpeg"
-          : "application/pdf";
-        const { data: base64Data } = await fileToBase64(file, mimeType);
-        const direct = await extractCardsInBrowser(
-          userGeminiKey,
-          mimeType,
-          base64Data,
-          courseName,
-          topic.trim(),
-          (notice) => setSwitchNotice(notice)
-        );
-        applyResult(direct);
-        return;
-      }
+      // Konversi 100% lokal di browser (AI 1): pdfjs-dist untuk teks PDF,
+      // tesseract.js (ind+eng) untuk foto dan PDF hasil pindai. Tidak ada
+      // panggilan ke Gemini API, /api/extract-cards, maupun API eksternal
+      // lain — materi tidak pernah meninggalkan perangkat pengguna.
+      // Progres pemindaian (mis. "Memindai teks... 65%") tampil pada tombol.
+      const local = await extractTextLocally(file, (status) =>
+        setScanStatus(status)
+      );
 
-      // Tanpa key lokal: jalur server (mode simulasi bila server tidak
-      // memasang GEMINI_API_KEY) agar alur tetap bisa dicoba tanpa key.
-      const formData = new FormData();
-      formData.append("file", file);
-      formData.append("courseName", courseName);
-      formData.append("topic", topic.trim());
+      const note =
+        local.source === "pdf-ocr"
+          ? "Diproses langsung di browser · Tanpa API eksternal & privasi materi terjaga — PDF terdeteksi sebagai hasil pindai, 3 halaman pertama dibaca ulang dengan OCR."
+          : "Diproses langsung di browser · Tanpa API eksternal & privasi materi terjaga";
 
-      const response = await fetch("/api/extract-cards", {
-        method: "POST",
-        body: formData,
+      applyResult({
+        mode: "local",
+        note,
+        noteKind: "success",
+        source: local.source,
+        extractedText: local.extractedText,
+        lowConfidenceTerms: local.lowConfidenceTerms,
+        proposedCards: [],
       });
-      const data = (await response.json()) as ExtractCardsResponse & {
-        error?: string;
-      };
-      if (!response.ok || !data?.extractedText) {
-        setError(
-          data?.error ?? "Konversi gagal. Coba unggah ulang atau ganti file."
-        );
-        return;
-      }
-      applyResult(data);
     } catch (convertError) {
       setError(
         convertError instanceof Error
@@ -308,7 +274,7 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
       );
     } finally {
       setConverting(false);
-      setSwitchNotice(null);
+      setScanStatus(null);
     }
   }, [applyResult, converting, courseValue, courses, file, newCourseName, topic]);
 
@@ -319,11 +285,42 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
     );
   }, []);
 
+  /**
+   * Susun baris kartu usulan dari teks terkonfirmasi lewat generator
+   * lokal (generateCardsFromText), lengkap dengan pembandingan terhadap
+   * kartu yang sudah dimiliki pengguna (badge "Mirip kartu yang sudah
+   * ada" + tombol Gabung).
+   */
+  const buildRowsFromText = useCallback(
+    (confirmedText: string) => {
+      const generated = generateCardsFromText(
+        confirmedText,
+        result?.lowConfidenceTerms ?? []
+      );
+      setRows(
+        generated.map((card) => ({
+          localId: nextRowId(),
+          question: card.question,
+          answer: card.answer,
+          needsCheck: card.needsCheck,
+          checked: true,
+          editing: false,
+          draftQuestion: card.question,
+          draftAnswer: card.answer,
+          mergeIntoId: null,
+          match: findBestMatch(card.question, cards, courses),
+        }))
+      );
+    },
+    [cards, courses, result]
+  );
+
   const handleAcceptText = useCallback(() => {
+    buildRowsFromText(textValue);
     setTextAccepted(true);
     setEditingText(false);
     scrollToCards();
-  }, [scrollToCards]);
+  }, [buildRowsFromText, scrollToCards, textValue]);
 
   const handleStartEditText = useCallback(() => {
     setTextDraft(textValue);
@@ -331,11 +328,14 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
   }, [textValue]);
 
   const handleFinishEditText = useCallback(() => {
-    setTextValue(textDraft.trim() || textValue);
+    const confirmed = textDraft.trim() || textValue;
+    setTextValue(confirmed);
     setEditingText(false);
     setTextAccepted(true);
+    // Teks baru (hasil suntingan) diolah ulang menjadi usulan kartu.
+    buildRowsFromText(confirmed);
     scrollToCards();
-  }, [scrollToCards, textDraft, textValue]);
+  }, [buildRowsFromText, scrollToCards, textDraft, textValue]);
 
   const handleCancelEditText = useCallback(() => {
     setEditingText(false);
@@ -760,26 +760,25 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
             ) : (
               <ScanText className="size-4" aria-hidden="true" />
             )}
-            {/* Saat server padat / rate limit / model 404, tombol berubah
-                menjadi status peralihan model — bukan error merah. */}
+            {/* Saat konversi lokal berjalan, tombol menampilkan progres
+                pemindaian (mis. "Memindai teks... 65%"). */}
             {converting
-              ? (switchNotice?.buttonLabel ?? "Mengonversi…")
+              ? (scanStatus ?? "Mengonversi…")
               : "Konversi ke teks"}
           </Button>
 
-          {switchNotice && (
-            <p
-              role="status"
-              aria-live="polite"
-              className="mt-3 flex items-start gap-2 rounded-lg border border-line bg-shell px-3 py-2 text-xs font-medium text-ink"
-            >
-              <Loader2
-                className="mt-0.5 size-3.5 shrink-0 animate-spin text-ink-soft"
-                aria-hidden="true"
-              />
-              {switchNotice.detail}
-            </p>
-          )}
+          {/* Status hijau tenang: pemrosesan lokal, tanpa API eksternal. */}
+          <p
+            role="status"
+            className="mt-3 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800"
+          >
+            <ShieldCheck
+              className="mt-0.5 size-3.5 shrink-0"
+              aria-hidden="true"
+            />
+            Diproses langsung di browser · Tanpa API eksternal &amp; privasi
+            materi terjaga
+          </p>
 
           {error && (
             <p
@@ -823,7 +822,7 @@ export function UploadScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void
       </div>
 
       {/* ---------- Panel bawah: kartu yang diusulkan ---------- */}
-      {result && (
+      {result && (rows.length > 0 || step === 3) && (
         <div ref={cardsRef} className="scroll-mt-24">
           <ProposedCardsPanel
             rows={rows}

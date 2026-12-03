@@ -259,6 +259,12 @@ export function ProposedCardsPanel({
             onToggleMerge={onToggleMerge}
           />
         ))}
+        {rows.length === 0 && (
+          <li className="rounded-lg border border-dashed border-line bg-canvas p-4 text-center text-xs leading-relaxed text-ink-soft">
+            Belum ada kartu yang bisa disusun dari teks ini — coba perjelas
+            materi atau lengkapi teksnya, lalu terima ulang teksnya.
+          </li>
+        )}
       </ul>
 
       <div className="mt-4 flex flex-col gap-3 border-t border-line pt-4 lg:flex-row lg:items-center lg:justify-between">
